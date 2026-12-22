@@ -16,8 +16,8 @@ Graphics hardware
       power: off (D3hot)
       on Linux: NVIDIA driver branch 580 or later; open kernel modules: supported
 Driver
-  configured: software (Software rendering (Mesa llvmpipe and lavapipe))
-  in use: software
+  configured: automatic (software: no GPU driver runs 00:02.0 [8086:9a49]: the display is the firmware framebuffer)
+  in use: software (no GPU driver runs 00:02.0 [8086:9a49]: the display is the firmware framebuffer)
   discrete GPU at boot: off
 Panel backlight
   /sys/class/backlight/intel_backlight (edp-aux-dpcd): 80%
@@ -30,11 +30,14 @@ Panel backlight
 | `invidio` | GPUs found, their role, the configured driver and the one in use |
 | `invidio drivers [--tsv]` | the drivers for this hardware: recommended, available, or unsupported and why |
 | `sudo invidio setup --driver ID` | choose a driver: checks it, installs its packages, writes `/etc/invidio.conf` |
+| `sudo invidio setup --driver auto` | back to the default: the driver the kernel runs the display with |
 | `invidio check` | is the configured driver usable? Exit status 1 and the reason if not |
+| `invidio select` | the driver graphical sessions get at the next boot, and why (`driver=`, `reason=`, `problem=`) |
 | `sudo invidio install` | install the packages of the configured (or recommended) driver |
 | `invidio brightness [N%\|+N%\|-N%]` | panel backlight |
 | `sudo invidio power off [--boot]` | power the discrete GPU down (NVIDIA Optimus); `--boot` keeps it off at every boot |
 | `invidio report` | everything the kernel found, for a bug report |
+| `sudo invidio report --file [PATH]` | the whole picture in one text file, see below |
 
 `setup` also takes `--dgpu on|off` (power of the discrete GPU at boot),
 `--root DIR` (configure the system in DIR and leave the running one alone; for
@@ -51,14 +54,45 @@ Exit status: 0 success, 1 failure, 2 wrong usage.
 
 `/etc/invidio.conf`, applied at every boot (`invidio boot`, run by bootd):
 
-    driver=software     a driver id of `invidio drivers`
+    driver=software     a driver id of `invidio drivers`, or `auto` (the default)
     dgpu=off            power of a discrete GPU that does not drive the display
     brightness=60%      panel backlight
 
-If the configured driver is not usable any more (another kernel, another
-graphics card), the boot falls back to software rendering, logs the reason to
-dmesg and `/var/log/bootd/`, and `invidio` shows it. The driver's settings for
-graphical sessions are written to `/run/invidio/env.sh`.
+Which driver's settings graphical sessions get is decided at every boot, in
+this order:
+
+1. the kernel was started with `gfx=safe` (the "safe graphics" entry of the
+   boot menu) or with `gfx.render=software`: software rendering;
+2. `driver=ID` is configured: that driver. If it is not usable any more
+   (another kernel, another graphics card), the boot falls back to software
+   rendering, logs the reason to dmesg and `/var/log/bootd/`, and `invidio`
+   shows it;
+3. nothing is configured, or `driver=auto`: the driver the kernel runs the
+   display's GPU with (`driver=` of its line in `/proc/driver/gpu`), if the
+   registry knows it; software rendering while that is the firmware
+   framebuffer.
+
+So a system needs no configuration to use a GPU driver once the kernel has
+one for its hardware, and `driver=software` keeps it off. The settings are
+written to `/run/invidio/env.sh` and the decision, with its reason, to
+`/run/invidio/active`.
+
+## Reports
+
+`invidio report --file` writes one text file with everything about graphics on
+the machine: system and kernel command line, `/proc/driver/gpu`, the PCI
+devices, the driver chosen and why, the DRM devices with their outputs, modes
+and EDID, driver images and firmware files, the versions of the graphics
+packages, the logs of the display manager and of the session, and the kernel's
+messages. It holds no file contents of yours, but serial numbers, network
+addresses and user names can appear in the kernel's messages: read it before
+sending it.
+
+With a path, that file is written. Without one, the report goes to
+`/var/log/invidio-report-DATE.txt` and, if a FreeTNU USB stick is plugged in
+(the one the system was started from, for example), also to its FAT partition
+as `FREETNU-REPORT.TXT`, where any other computer can read it. Only such a
+stick is written to: a disk that carries FreeTNU's ISO image.
 
 ## What works today
 

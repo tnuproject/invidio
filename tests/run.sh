@@ -86,6 +86,41 @@ status 2 "--root takes an absolute path" $inv setup --driver software --root mnt
 status 2 "unknown options are refused" $inv drivers --json
 status 1 "a missing sample is an error" $inv drivers --proc-file $tmp/none
 
+# 3. the driver sessions get: what the kernel runs, unless something is said
+i915=$here/proc/future-i915.txt
+safe=$here/proc/safe-graphics.txt
+mkdir -p $tmp/auto/etc
+sel="$inv select --root $tmp/auto"
+status 0 "nothing configured, no GPU driver" $sel --proc-file $laptop
+says "^driver=software" "  software rendering"
+says "firmware framebuffer" "  with the reason"
+status 0 "nothing configured, the kernel runs i915" $sel --proc-file $i915
+says "^driver=i915" "  i915 is used"
+says "the kernel's i915 driver runs 00:02.0" "  with the reason"
+status 0 "two GPUs with drivers" $sel --proc-file $future
+says "^driver=i915" "  the one of the display counts"
+status 0 "safe graphics boot" $sel --proc-file $safe
+says "^driver=software" "  software rendering"
+says "gfx=safe" "  with the reason"
+echo driver=software > $tmp/auto/etc/invidio.conf
+status 0 "driver=software with a running GPU driver" $sel --proc-file $i915
+says "^driver=software" "  the setting wins"
+echo driver=auto > $tmp/auto/etc/invidio.conf
+status 0 "driver=auto" $sel --proc-file $i915
+says "^driver=i915" "  is the same as no setting"
+echo driver=i915 > $tmp/auto/etc/invidio.conf
+status 0 "driver=i915 on a kernel without it" $sel --proc-file $laptop
+says "^driver=software" "  falls back to software rendering"
+says "^problem=driver 'i915' is not usable" "  and says why"
+status 0 "driver=i915 on a safe graphics boot" $sel --proc-file $safe
+says "^driver=software" "  software rendering"
+if grep -q "^problem=" $tmp/log; then bad "  which is not a problem"; cat $tmp/log; else ok "  which is not a problem"; fi
+status 0 "setup --driver auto" $inv setup -y --no-packages --driver auto --root $tmp/auto --proc-file $i915
+says "automatic; now i915" "  names what is used now"
+if grep -q "^driver=" $tmp/auto/etc/invidio.conf; then bad "  driver= is taken away"; else ok "  driver= is taken away"; fi
+status 0 "check with nothing configured" $inv check --root $tmp/auto --proc-file $i915
+says "Driver 'i915' is usable" "  names the running driver"
+
 rm -rf $tmp
 if [ $failed = 0 ]; then echo "invidio tests: all passed"; else echo "invidio tests: some FAILED"; fi
 exit $failed

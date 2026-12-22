@@ -136,7 +136,12 @@ pub struct Options { pub driver: String, pub dgpu: Option<bool>, pub root: Strin
 
 pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     // everything is checked before anything changes
-    let d = registry::verify(reg, hw, &o.driver).map_err(|e| format!("driver '{}' cannot be set up: {}", o.driver, e))?;
+    // `auto` takes the setting away: every boot then uses what the kernel runs
+    let auto = if o.driver == "auto" { automatic(reg, hw) } else { None };
+    let d = match &auto {
+        Some(s) => s.driver,
+        None => registry::verify(reg, hw, &o.driver).map_err(|e| format!("driver '{}' cannot be set up: {}", o.driver, e))?,
+    };
     let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
     let mut dgpu = o.dgpu;
     if dgpu.is_some() && spare.is_empty() {
@@ -155,7 +160,10 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     let need = if o.packages { missing(&o.root, &d.packages_for(hw)) } else { Vec::new() };
     if !need.is_empty() && !o.root.is_empty() && !fs::exists(&format!("{}/usr/bin/tpkg", o.root)) { return Err(format!("{}: no FreeTNU system to install packages in (use --no-packages)", o.root)); }
 
-    println!("Driver:   {} ({})", d.id, d.title);
+    match &auto {
+        Some(s) => println!("Driver:   automatic; now {} ({}): {}", d.id, d.title, s.why),
+        None => println!("Driver:   {} ({})", d.id, d.title),
+    }
     if let Some(on) = dgpu { println!("Discrete GPU: {} at every boot", if on { "on" } else { "powered off" }); }
     if !need.is_empty() { println!("Packages: {}", need.join(" ")); }
     println!("Settings: {}{}", o.root, CONF);
@@ -168,11 +176,12 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     }
     install_packages(&o.root, &need)?;
     fs::mkdir_p(&etc, 0o755).map_err(|e| format!("{}: {}", etc, sys::strerror(e)))?;
-    let mut set = vec![("driver", Some(d.id.as_str()))];
+    let mut set = vec![("driver", if auto.is_some() { None } else { Some(d.id.as_str()) })];
     if let Some(on) = dgpu { set.push(("dgpu", Some(if on { "on" } else { "off" }))); } else if spare.is_empty() { set.push(("dgpu", None)); }
     conf_set(&o.root, &set)?;
     if o.root.is_empty() {
-        activate(d, None)?;
+        let why = auto.as_ref().map_or(format!("driver={} in {}", d.id, CONF), |s| s.why.clone());
+        activate(d, &why, None)?;
         if let Some(on) = dgpu { let e = set_power(&spare, on); if !e.is_empty() { return Err(format!("the settings are saved, but {}", e.join("; "))); } }
     }
     println!("Done.{}", if o.root.is_empty() { " Graphical sessions use it from the next login." } else { "" });
@@ -182,19 +191,75 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
 // ---------------------------------------------------------------- boot
 
 /// Make `d` the driver of the graphical sessions started from now on.
-fn activate(d: &Driver, problem: Option<&str>) -> Result<(), String> {
+fn activate(d: &Driver, why: &str, problem: Option<&str>) -> Result<(), String> {
     fs::mkdir_p(RUN, 0o755).map_err(|e| format!("{}: {}", RUN, sys::strerror(e)))?;
     let env: String = d.env.iter().map(|e| format!("export {}\n", e)).collect();
     write_atomic(&format!("{}/env.sh", RUN), &format!("# {}: written by invidio\n{}", d.id, env))?;
-    write_atomic(&format!("{}/active", RUN), &format!("driver={}\n{}", d.id, problem.map(|p| format!("problem={}\n", p.replace('\n', " "))).unwrap_or_default()))
+    write_atomic(&format!("{}/active", RUN), &format!("driver={}\nreason={}\n{}", d.id, why.replace('\n', " "), problem.map(|p| format!("problem={}\n", p.replace('\n', " "))).unwrap_or_default()))
+}
+
+/// The driver graphical sessions get, and why.
+pub struct Selection<'a> {
+    pub driver: &'a Driver,
+    pub why: String,
+    /// set when this is not what was asked for
+    pub problem: Option<String>,
+}
+
+/// `gfx.render=software` on the kernel command line: the GPU driver may run
+/// (resolution, outputs, brightness) but programs render on the CPU. For a
+/// machine whose driver sets modes correctly and draws wrongly.
+pub fn render_option() -> Option<String> {
+    fs::read_to_string("/proc/cmdline").ok()?.split_whitespace().find_map(|a| a.strip_prefix("gfx.render=").map(String::from))
+}
+
+/// Which driver's settings the sessions of the system in `root` use on this
+/// hardware. In this order:
+///  1. a safe-graphics boot and `gfx.render=software`: software rendering;
+///  2. `driver=ID` of invidio.conf, if it is usable (if not: software, and
+///     the problem is reported);
+///  3. nothing configured, or `driver=auto`: the registry's driver for the
+///     kernel driver that runs the GPU the picture comes from; software
+///     rendering when that is the firmware framebuffer.
+pub fn select<'a>(reg: &'a [Driver], hw: &Hardware, root: &str, render: Option<&str>) -> Option<Selection<'a>> {
+    let software = reg.iter().find(|d| d.id == SOFTWARE)?;
+    let soft = |why: String, problem: Option<String>| Some(Selection { driver: software, why, problem });
+    if hw.policy == "safe" { return soft(String::from("safe graphics boot (gfx=safe): no GPU driver is loaded"), None); }
+    match render {
+        Some("software") => return soft(String::from("gfx.render=software on the kernel command line"), None),
+        Some("auto") | Some("hardware") | None => {}
+        Some(v) => return soft(format!("gfx.render={}: expected software or hardware", v), Some(format!("gfx.render={} on the kernel command line is not understood, using software rendering", v))),
+    }
+    match conf_get(root, "driver").as_deref() {
+        None | Some("auto") => {}
+        Some(want) => return match registry::verify(reg, hw, want) {
+            Ok(d) => Some(Selection { driver: d, why: format!("driver={} in {}", want, CONF), problem: None }),
+            Err(e) => soft(format!("driver={} in {} is not usable", want, CONF), Some(format!("driver '{}' is not usable, falling back to software rendering: {}", want, e))),
+        },
+    }
+    automatic(reg, hw)
+}
+
+/// Rule 3 of `select`: the choice of a system where nothing is configured.
+pub fn automatic<'a>(reg: &'a [Driver], hw: &Hardware) -> Option<Selection<'a>> {
+    let software = reg.iter().find(|d| d.id == SOFTWARE)?;
+    let soft = |why: String, problem: Option<String>| Some(Selection { driver: software, why, problem });
+    let Some(g) = hw.display_gpu() else { return soft(String::from("no display controller found"), None) };
+    match registry::running(reg, g) {
+        Some(d) => Some(Selection { driver: d, why: format!("the kernel's {} driver runs {} [{}]", d.kernel, g.addr, g.id), problem: None }),
+        None if g.driver.is_empty() || g.driver == "none" || g.driver == "simpledrm" => soft(format!("no GPU driver runs {} [{}]: the display is the firmware framebuffer", g.addr, g.id), None),
+        // a kernel driver the registry does not know: Mesa cannot be told
+        // what to do with it
+        None => soft(format!("the kernel's {} driver runs {} [{}], and invidio has no settings for it", g.driver, g.addr, g.id), None),
+    }
 }
 
 /// The driver in use since boot (or the last setup), and the problem that
 /// made invidio fall back to it.
-pub fn active() -> Option<(String, Option<String>)> {
+pub fn active() -> Option<(String, Option<String>, Option<String>)> {
     let t = fs::read_to_string(&format!("{}/active", RUN)).ok()?;
     let get = |k: &str| t.lines().find_map(|l| l.strip_prefix(k).map(String::from));
-    Some((get("driver=")?, get("problem=")))
+    Some((get("driver=")?, get("reason="), get("problem=")))
 }
 
 /// bootd (35-invidio): apply /etc/invidio.conf. Problems go to the service's
@@ -203,20 +268,13 @@ pub fn boot(reg: &[Driver], hw: &Result<Hardware, String>, brightness: impl Fn(&
     let mut problems: Vec<String> = Vec::new();
     let none = Hardware::default();
     let hw = match hw { Ok(h) => h, Err(e) => { problems.push(e.clone()); &none } };
-    let want = conf_get("", "driver").unwrap_or(String::from(SOFTWARE));
-    let mut fallback = None;
-    let d = match registry::verify(reg, hw, &want) {
-        Ok(d) => Some(d),
-        Err(e) => {
-            let p = format!("driver '{}' is not usable, falling back to software rendering: {}", want, e);
-            problems.push(p.clone());
-            fallback = Some(p);
-            reg.iter().find(|d| d.id == SOFTWARE)
-        }
-    };
-    if let Some(d) = d {
+    let sel = select(reg, hw, "", render_option().as_deref());
+    if let Some(s) = &sel {
+        let d = s.driver;
+        if let Some(p) = &s.problem { problems.push(p.clone()); }
         println!("driver: {} ({})", d.id, d.title);
-        if let Err(e) = activate(d, fallback.as_deref()) { problems.push(e); }
+        println!("reason: {}", s.why);
+        if let Err(e) = activate(d, &s.why, s.problem.as_deref()) { problems.push(e); }
         let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
         match conf_get("", "dgpu").as_deref() {
             None => {}
@@ -236,11 +294,14 @@ pub fn boot(reg: &[Driver], hw: &Result<Hardware, String>, brightness: impl Fn(&
 /// `invidio check`: is the configured driver usable? Missing packages are
 /// named but do not count: a text console works without them.
 pub fn check(reg: &[Driver], hw: &Hardware, root: &str) -> i32 {
-    let conf = conf_get(root, "driver");
-    let id = conf.as_deref().unwrap_or(SOFTWARE);
+    let conf = conf_get(root, "driver").filter(|c| c != "auto");
+    // nothing configured: whatever the kernel runs is used, and that is
+    // usable by definition
+    let auto = if conf.is_none() { select(reg, hw, root, None).map(|s| s.driver.id.clone()) } else { None };
+    let id = conf.as_deref().or(auto.as_deref()).unwrap_or(SOFTWARE);
     match registry::verify(reg, hw, id) {
         Ok(d) => {
-            println!("Driver '{}' is usable: {}{}", d.id, d.title, if conf.is_none() { " (default, none is configured)" } else { "" });
+            println!("Driver '{}' is usable: {}{}", d.id, d.title, if conf.is_none() { " (chosen automatically, none is configured)" } else { "" });
             let m = missing(root, &d.packages_for(hw));
             if !m.is_empty() { println!("Not installed, needed by OpenGL and Vulkan programs: {} (sudo invidio install)", m.join(" ")); }
             0

@@ -16,13 +16,14 @@ use tnu::{fs, sys};
 
 mod hw;
 mod registry;
+mod report;
 mod setup;
 use hw::{Gpu, Hardware};
 use registry::{Driver, State, SOFTWARE};
 
 tnu::entry!(main);
 
-const VERSION: &str = "0.2.0";
+const VERSION: &str = "0.3.0";
 
 fn b(s: &str) -> String { format!("\x1b[1m{}\x1b[0m", s) }
 fn green(s: &str) -> String { format!("\x1b[32m{}\x1b[0m", s) }
@@ -61,16 +62,19 @@ fn status(reg: &[Driver], hw: &Hardware, simulated: bool) -> i32 {
     }
     println!("{}", b("Driver"));
     let conf = setup::conf_get("", "driver");
-    match &conf {
-        None => println!("  configured: none (software rendering)"),
+    match conf.as_deref() {
+        None | Some("auto") => {
+            let now = setup::automatic(reg, hw).map(|s| format!("{}: {}", s.driver.id, s.why)).unwrap_or_default();
+            println!("  configured: automatic ({})", now);
+        }
         Some(id) => match registry::verify(reg, hw, id) {
             Ok(d) => println!("  configured: {} ({})", d.id, d.title),
             Err(e) => println!("  configured: {} {}: {}", id, yellow("not usable"), e),
         },
     }
     if simulated { return 0; } // the rest is about the running system
-    if let Some((id, problem)) = setup::active() {
-        println!("  in use: {}", id);
+    if let Some((id, reason, problem)) = setup::active() {
+        println!("  in use: {}{}", id, reason.map(|r| format!(" ({})", r)).unwrap_or_default());
         if let Some(p) = problem { println!("  {}", yellow(&p)); }
     }
     if let Some(v) = setup::conf_get("", "dgpu") { println!("  discrete GPU at boot: {}", v); }
@@ -110,21 +114,6 @@ fn drivers(reg: &[Driver], hw: &Hardware, tsv: bool) -> i32 {
         }
         if let Some(n) = g.filter(|_| !tsv).and_then(linux_note) { println!("    {}", dim(&n)); }
     }
-    0
-}
-
-fn report(hw_file: Option<&str>) -> i32 {
-    let p = hw_file.unwrap_or(hw::PROC);
-    print!("{}", fs::read_to_string(p).unwrap_or_else(|e| format!("{}: {}\n", p, sys::strerror(e))));
-    if hw_file.is_some() { return 0; }
-    // class 03 (display controllers) and everything from NVIDIA (audio, USB-C)
-    for l in fs::read_to_string("/proc/pci").unwrap_or_default().lines() {
-        if l.contains(" 03") || l.contains("10de:") { println!("pci: {}", l); }
-    }
-    let u = sys::uname();
-    println!("kernel: {} {}", u.sysname, u.release);
-    println!("invidio: {}", VERSION);
-    print!("{}", fs::read_to_string(setup::CONF).unwrap_or_default());
     0
 }
 
@@ -204,11 +193,16 @@ fn help() {
     println!("  invidio drivers [--tsv]     the drivers for this hardware and which ones work");
     println!("  invidio setup --driver ID [--dgpu on|off] [--root DIR] [--no-packages] [--dry-run] [-y]");
     println!("                              choose a driver: installs its packages, writes {}", setup::CONF);
+    println!("                              (--driver auto: the driver the kernel runs, the default)");
     println!("  invidio check [--root DIR]  is the configured driver usable? (exit status 1: no)");
+    println!("  invidio select [--root DIR] the driver graphical sessions get at the next boot, and why");
     println!("  invidio install [--dry-run] install the packages of the driver");
     println!("  invidio brightness [N%|+N%|-N%]   panel backlight");
     println!("  invidio power [on|off] [--boot]   power the discrete GPU (NVIDIA Optimus) up or down");
     println!("  invidio report              details for a bug report");
+    println!("  invidio report --file [PATH]  everything about graphics on this machine in one file:");
+    println!("                              PATH, or /var/log/invidio-report-DATE.txt and, started");
+    println!("                              from a FreeTNU USB stick, FREETNU-REPORT.TXT on the stick");
     println!();
     println!("  --proc-file FILE  read FILE in place of {} (for tests: status, drivers,", hw::PROC);
     println!("                    check, report, install --dry-run, setup with --dry-run or --root)");
@@ -229,7 +223,7 @@ fn main() -> i32 {
     let a: Vec<String> = tnu::env::args().into_iter().skip(1).collect();
     let mut pos: Vec<&str> = Vec::new();
     let (mut driver, mut dgpu, mut root, mut file) = (None, None, None, None);
-    let (mut tsv, mut boot_too, mut dry, mut yes, mut packages) = (false, false, false, false, true);
+    let (mut tsv, mut boot_too, mut dry, mut yes, mut packages, mut to_file) = (false, false, false, false, true, false);
     let mut used: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < a.len() {
@@ -242,7 +236,7 @@ fn main() -> i32 {
             "--dgpu" => dgpu = Some(match val { "on" => true, "off" => false, _ => return usage("--dgpu is on or off") }),
             "--root" => root = Some(match root_dir(val) { Ok(r) => r, Err(e) => return usage(e) }),
             "--proc-file" => file = Some(val),
-            "--tsv" => tsv = true, "--boot" => boot_too = true, "--dry-run" => dry = true, "-y" | "--yes" => yes = true, "--no-packages" => packages = false,
+            "--tsv" => tsv = true, "--file" => to_file = true, "--boot" => boot_too = true, "--dry-run" => dry = true, "-y" | "--yes" => yes = true, "--no-packages" => packages = false,
             "--help" | "-h" => { help(); return 0; }
             "--version" => { println!("invidio {}", VERSION); return 0; }
             // `invidio brightness -5%` is a value
@@ -255,22 +249,23 @@ fn main() -> i32 {
     let cmd = pos.first().copied().unwrap_or("status");
     // options that do not belong to the command are mistakes, not noise
     let allowed: &[&str] = match cmd {
-        "status" | "list" | "detect" | "report" => &["--proc-file"],
+        "status" | "list" | "detect" => &["--proc-file"],
         "drivers" => &["--proc-file", "--tsv"],
-        "check" => &["--proc-file", "--root"],
+        "check" | "select" => &["--proc-file", "--root"],
+        "report" => &["--proc-file", "--file"],
         "install" => &["--proc-file", "--dry-run", "-y", "--yes"],
         "setup" => &["--proc-file", "--driver", "--dgpu", "--root", "--no-packages", "--dry-run", "-y", "--yes"],
         "power" => &["--boot"],
         _ => &[],
     };
     if let Some(o) = used.iter().find(|o| !allowed.contains(o)) { return usage(&format!("{} does not go with '{}'", o, cmd)); }
-    if pos.len() > if matches!(cmd, "power" | "brightness" | "bl") { 2 } else { 1 } { return usage(&format!("unexpected argument '{}'", pos[pos.len() - 1])); }
+    if pos.len() > if matches!(cmd, "power" | "brightness" | "bl") || cmd == "report" && to_file { 2 } else { 1 } { return usage(&format!("unexpected argument '{}'", pos[pos.len() - 1])); }
     match cmd {
         "help" => { help(); return 0; }
         "version" => { println!("invidio {}", VERSION); return 0; }
-        "report" => return report(file),
+        "report" if !to_file => { print!("{}", report::short(file)); return 0; }
         "brightness" | "bl" => return match brightness(pos.get(1).copied()) { Ok(()) => 0, Err(e) => fail(&e) },
-        "status" | "list" | "detect" | "drivers" | "check" | "install" | "setup" | "power" | "boot" => {}
+        "status" | "list" | "detect" | "drivers" | "check" | "select" | "install" | "setup" | "power" | "boot" | "report" => {}
         c => return usage(&format!("unknown command '{}'", c)),
     }
     // a simulated machine must not change the real one
@@ -280,10 +275,20 @@ fn main() -> i32 {
     for e in &errors { eprintln!("invidio: {}", e); }
     let hw = hw::detect(file);
     if cmd == "boot" { return setup::boot(&reg, &hw, |v| brightness(Some(v))); }
+    if cmd == "report" { return report::write(&reg, &hw, pos.get(1).copied()); }
     let hw = match hw { Ok(h) => h, Err(e) => return fail(&e) };
     match cmd {
         "drivers" => drivers(&reg, &hw, tsv),
         "check" => setup::check(&reg, &hw, &root),
+        // what `boot` would decide, for scripts and tests
+        "select" => match setup::select(&reg, &hw, &root, if file.is_some() { None } else { setup::render_option() }.as_deref()) {
+            Some(s) => {
+                println!("driver={}\nreason={}", s.driver.id, s.why);
+                if let Some(p) = s.problem { println!("problem={}", p); }
+                0
+            }
+            None => fail("the driver registry has no software renderer"),
+        },
         "install" => install(&reg, &hw, dry),
         "power" => power(&hw, pos.get(1).copied(), boot_too),
         "setup" => {

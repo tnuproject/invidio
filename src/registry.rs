@@ -15,6 +15,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("i915.conf", include_str!("../data/drivers.d/i915.conf")),
     ("xe.conf", include_str!("../data/drivers.d/xe.conf")),
     ("amdgpu.conf", include_str!("../data/drivers.d/amdgpu.conf")),
+    ("radeon.conf", include_str!("../data/drivers.d/radeon.conf")),
     ("nouveau.conf", include_str!("../data/drivers.d/nouveau.conf")),
     ("nvidia.conf", include_str!("../data/drivers.d/nvidia.conf")),
     ("nvidia-open.conf", include_str!("../data/drivers.d/nvidia-open.conf")),
@@ -141,6 +142,12 @@ pub fn choices<'a>(reg: &'a [Driver], hw: &Hardware, g: Option<&Gpu>) -> Vec<Cho
     v.sort_by_key(|c| (c.state == State::Unsupported, -(c.driver.priority as i64)));
     if let Some(c) = v.first_mut().filter(|c| c.state == State::Available) { c.state = State::Recommended; }
     v
+}
+
+/// The driver for the kernel driver that runs `g` now, if the registry has
+/// one: what an unconfigured system uses.
+pub fn running<'a>(reg: &'a [Driver], g: &Gpu) -> Option<&'a Driver> {
+    reg.iter().filter(|d| !d.kernel.is_empty() && d.kernel == g.driver && d.covers(g)).max_by_key(|d| d.priority)
 }
 
 /// The driver called `id`, if it can run on this machine; otherwise why not.

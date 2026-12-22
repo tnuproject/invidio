@@ -46,9 +46,17 @@ pub struct Hardware {
     pub notes: Vec<String>,
     /// display drivers this kernel has (its `drivers:` line and every `driver=`)
     pub drivers: Vec<String>,
+    /// what the kernel command line asked for: "auto", "safe" (no GPU driver
+    /// is loaded) or "force NAME"; empty with kernels that do not say
+    pub policy: String,
 }
 
 impl Hardware {
+    /// The GPU the picture comes from: the one the firmware lit the display
+    /// with, or the only one.
+    pub fn display_gpu(&self) -> Option<&Gpu> {
+        self.gpus.iter().find(|g| g.boot).or(if self.gpus.len() == 1 { self.gpus.first() } else { None })
+    }
     pub fn backlight_method(&self) -> Option<&str> {
         self.backlight.iter().find(|(k, _)| k == "method").map(|(_, v)| v.as_str()).filter(|v| *v != "none")
     }
@@ -122,6 +130,7 @@ pub fn parse(text: &str) -> Hardware {
         if let Some(r) = l.strip_prefix("gpu: ") { hw.gpus.push(gpu(r)); }
         else if let Some(r) = l.strip_prefix("drivers:") { hw.drivers.extend(r.split_whitespace().map(String::from)); }
         else if let Some(r) = l.strip_prefix("backlight: ") { hw.backlight = fields(r); }
+        else if let Some(r) = l.strip_prefix("policy:") { hw.policy = r.trim().to_string(); }
         else if !l.trim().is_empty() && !l.starts_with('#') { hw.notes.push(l.to_string()); }
     }
     // kernels before the drivers: line only tell what is bound
