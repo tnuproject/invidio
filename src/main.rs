@@ -1,8 +1,8 @@
 //! invidio — graphics hardware manager for FreeTNU.
 //!
-//! Finds every GPU (Intel, NVIDIA, AMD, virtual), tells what FreeTNU does
-//! with each one today, installs the user-space graphics stack that matches
-//! (Mesa, Vulkan), and controls what the kernel can already drive: the
+//! Finds every GPU (Intel, NVIDIA, AMD, virtual), knows the drivers there are
+//! for it and which of them FreeTNU can run today (registry.rs), sets the
+//! chosen one up (setup.rs), and controls what the kernel already drives: the
 //! laptop panel's backlight and the power state of a discrete GPU that has
 //! no driver (the NVIDIA GPU of an Optimus laptop otherwise idles at full
 //! power).
@@ -12,143 +12,133 @@
 #![no_std]
 #![no_main]
 use tnu::prelude::*;
-use tnu::{fs, process, sys};
+use tnu::{fs, sys};
+
+mod hw;
+mod registry;
+mod setup;
+use hw::{Gpu, Hardware};
+use registry::{Driver, State, SOFTWARE};
 
 tnu::entry!(main);
 
-const CONF: &str = "/etc/invidio.conf";
-const VERSION: &str = "0.1.0";
-
-struct Gpu { addr: String, vendor: String, id: String, family: String, gen: u32, boot: bool, power: String, driver: String }
-
-fn gpus() -> (Vec<Gpu>, Vec<(String, String)>, Vec<String>) {
-    let t = fs::read_to_string("/proc/driver/gpu").unwrap_or_default();
-    let mut v = Vec::new();
-    let mut bl = Vec::new();
-    let mut notes = Vec::new();
-    for l in t.lines() {
-        if let Some(r) = l.strip_prefix("gpu: ") {
-            let mut g = Gpu { addr: String::new(), vendor: String::new(), id: String::new(), family: String::new(), gen: 0, boot: false, power: String::new(), driver: String::new() };
-            g.addr = r.split_whitespace().next().unwrap_or("").to_string();
-            let mut rest = r;
-            while let Some(p) = rest.find('=') {
-                let key = rest[..p].rsplit(' ').next().unwrap_or("").to_string();
-                let after = &rest[p + 1..];
-                let (val, next) = if let Some(q) = after.strip_prefix('"') {
-                    let e = q.find('"').unwrap_or(q.len());
-                    (q[..e].to_string(), &q[(e + 1).min(q.len())..])
-                } else {
-                    let e = after.find(' ').unwrap_or(after.len());
-                    (after[..e].to_string(), &after[e..])
-                };
-                match key.as_str() {
-                    "vendor" => g.vendor = val, "id" => g.id = val, "family" => g.family = val, "gen" => g.gen = val.parse().unwrap_or(0),
-                    "boot_display" => g.boot = val == "1", "power" => g.power = val, "driver" => g.driver = val, _ => {}
-                }
-                rest = next;
-            }
-            v.push(g);
-        } else if let Some(r) = l.strip_prefix("backlight: ") {
-            for kv in r.split_whitespace() { if let Some((k, x)) = kv.split_once('=') { bl.push((k.to_string(), x.to_string())); } }
-        } else if !l.trim().is_empty() {
-            notes.push(l.to_string());
-        }
-    }
-    (v, bl, notes)
-}
+const VERSION: &str = "0.2.0";
 
 fn b(s: &str) -> String { format!("\x1b[1m{}\x1b[0m", s) }
 fn green(s: &str) -> String { format!("\x1b[32m{}\x1b[0m", s) }
 fn yellow(s: &str) -> String { format!("\x1b[33m{}\x1b[0m", s) }
+fn dim(s: &str) -> String { format!("\x1b[2m{}\x1b[0m", s) }
+fn fail(e: &str) -> i32 { eprintln!("invidio: {}", e); 1 }
 
-/// What FreeTNU does with a GPU today, and what it would take to do more.
-fn support(g: &Gpu) -> (String, String) {
-    match g.vendor.as_str() {
-        "intel" => (
-            if g.boot { String::from("display: native resolution through the firmware framebuffer (simpledrm); 3D: Mesa llvmpipe (CPU)") }
-            else { String::from("not driving a display") },
-            String::from("hardware 3D/video needs an i915/xe kernel driver (planned in invidio: display engine first, then the GT)"),
-        ),
-        "nvidia" => (
-            String::from(if g.boot { "display: firmware framebuffer (simpledrm); 3D: Mesa llvmpipe (CPU)" } else { "no driver: the GPU is idle (it can be powered down)" }),
-            String::from("NVIDIA's driver is a Linux kernel module with glibc user space and cannot run on FreeTNU; nouveau (open source) is the planned path"),
-        ),
-        "amd" => (
-            String::from(if g.boot { "display: firmware framebuffer (simpledrm); 3D: Mesa llvmpipe (CPU)" } else { "no driver" }),
-            String::from("hardware 3D needs the amdgpu kernel driver (not ported)"),
-        ),
-        _ => (String::from("display: firmware framebuffer (simpledrm); 3D: Mesa llvmpipe (CPU)"), String::new()),
+/// What FreeTNU does with a GPU today.
+fn role(g: &Gpu) -> String {
+    match (g.boot, g.driver.as_str()) {
+        (true, "simpledrm") => String::from("display: native resolution through the firmware framebuffer (simpledrm)"),
+        (true, "none") => String::from("display: text mode only, the firmware gave no framebuffer"),
+        (_, "none") => String::from("no driver: the GPU is idle"),
+        (_, d) => format!("kernel driver: {}", d),
     }
 }
 
-fn status() -> i32 {
-    let (list, bl, _) = gpus();
-    if list.is_empty() {
-        println!("invidio: no display controller found (or this kernel has no /proc/driver/gpu: update FreeTNU)");
-        return 1;
-    }
+fn gpu_line(g: &Gpu) -> String {
+    format!("{}  {} [{}]  {}, {}", g.addr, b(&g.label()), g.id, g.class_name(), if g.boot { green("drives the display") } else { yellow("secondary") })
+}
+
+/// NVIDIA's drivers on Linux, for people who come from there.
+fn linux_note(g: &Gpu) -> Option<String> {
+    if g.branch.is_empty() { return None; }
+    Some(format!("on Linux: NVIDIA driver branch {}; open kernel modules: {}", g.branch, match g.open { "yes" => "supported", "only" => "required", _ => "not supported" }))
+}
+
+fn status(reg: &[Driver], hw: &Hardware, simulated: bool) -> i32 {
     println!("{}", b("Graphics hardware"));
-    for g in &list {
-        let role = if g.boot { green("drives the display") } else { yellow("secondary") };
-        println!("  {}  {} {} [{}]  {}", g.addr, b(&g.vendor.to_ascii_uppercase()), g.family, g.id, role);
-        let (now, next) = support(g);
-        println!("      {}", now);
-        if !g.boot { println!("      power: {}", match g.power.as_str() { "D3hot" => green("off (D3hot)"), "D0" => yellow("on (D0, idle at full power)"), p => p.to_string() }); }
-        if !next.is_empty() { println!("      \x1b[2m{}\x1b[0m", next); }
+    if hw.gpus.is_empty() { println!("  no display controller found"); }
+    for g in &hw.gpus {
+        println!("  {}", gpu_line(g));
+        println!("      {}", role(g));
+        if g.is_spare() { println!("      power: {}", match g.power.as_str() { "D3hot" => green("off (D3hot)"), "D0" => yellow("on (D0): sudo invidio power off --boot saves energy"), "?" => String::from("cannot be controlled"), p => p.to_string() }); }
+        if let Some(n) = linux_note(g) { println!("      {}", dim(&n)); }
     }
-    let method = bl.iter().find(|(k, _)| k == "method").map(|(_, v)| v.clone()).unwrap_or_default();
-    if !method.is_empty() && method != "none" {
+    println!("{}", b("Driver"));
+    let conf = setup::conf_get("", "driver");
+    match &conf {
+        None => println!("  configured: none (software rendering)"),
+        Some(id) => match registry::verify(reg, hw, id) {
+            Ok(d) => println!("  configured: {} ({})", d.id, d.title),
+            Err(e) => println!("  configured: {} {}: {}", id, yellow("not usable"), e),
+        },
+    }
+    if simulated { return 0; } // the rest is about the running system
+    if let Some((id, problem)) = setup::active() {
+        println!("  in use: {}", id);
+        if let Some(p) = problem { println!("  {}", yellow(&p)); }
+    }
+    if let Some(v) = setup::conf_get("", "dgpu") { println!("  discrete GPU at boot: {}", v); }
+    if let Some(method) = hw.backlight_method() {
         let (cur, max) = brightness_now().unwrap_or((0, 0));
         println!("{}", b("Panel backlight"));
         println!("  {} ({}): {}%", backlight_dir().unwrap_or_default(), method, if max > 0 { cur * 100 / max } else { 0 });
-    } else if list.iter().any(|g| g.vendor == "intel" && g.boot) {
+    } else if hw.gpus.iter().any(|g| g.vendor == "intel" && g.boot) {
         println!("{}", b("Panel backlight"));
-        println!("  not controllable yet on this panel (send 'invidio report' to the FreeTNU developers)");
+        println!("  not controllable (if this is a laptop, please send 'invidio report' to the FreeTNU developers)");
     }
-    let mesa = fs::exists("/usr/lib/dri/swrast_dri.so") || fs::exists("/usr/lib/xorg/modules/dri/swrast_dri.so") || fs::exists("/usr/lib/libgallium-24.2.8.so") || fs::read_dir("/usr/lib").map_or(false, |d| d.iter().any(|e| e.name.starts_with("libgallium")));
+    let mesa = fs::read_dir("/usr/lib").map_or(false, |d| d.iter().any(|e| e.name.starts_with("libgallium"))) || fs::exists("/usr/lib/dri/swrast_dri.so") || fs::exists("/usr/lib/xorg/modules/dri/swrast_dri.so");
+    let have = |x: bool| if x { green("installed") } else { yellow("not installed (sudo invidio install)") };
     println!("{}", b("User space"));
-    println!("  Mesa (OpenGL/EGL, llvmpipe): {}", if mesa { green("installed") } else { yellow("not installed (invidio install)") });
-    println!("  Vulkan (lavapipe): {}", if fs::exists("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json") { green("installed") } else { yellow("not installed (invidio install)") });
+    println!("  Mesa (OpenGL/EGL, llvmpipe): {}", have(mesa));
+    println!("  Vulkan (lavapipe): {}", have(fs::exists("/usr/share/vulkan/icd.d/lvp_icd.x86_64.json")));
     0
 }
 
-fn report() -> i32 {
-    print!("{}", fs::read_to_string("/proc/driver/gpu").unwrap_or_else(|_| String::from("no /proc/driver/gpu\n")));
+/// The drivers for every GPU. The table for programs has one line per GPU and
+/// driver, the recommended one first; a machine without GPUs has one line
+/// with `-` as its address, since software rendering works there too.
+fn drivers(reg: &[Driver], hw: &Hardware, tsv: bool) -> i32 {
+    let gpus: Vec<Option<&Gpu>> = if hw.gpus.is_empty() { vec![None] } else { hw.gpus.iter().map(Some).collect() };
+    for g in gpus {
+        if !tsv { println!("{}", match g { Some(g) => gpu_line(g), None => String::from("no display controller found") }); }
+        for c in registry::choices(reg, hw, g) {
+            let pkgs = c.driver.packages_for(hw).join(" ");
+            if tsv {
+                let (addr, vendor, name) = match g { Some(g) => (g.addr.as_str(), g.vendor.as_str(), g.name.as_str()), None => ("-", "none", "no display controller") };
+                println!("{}", [addr, vendor, name, &c.driver.id, &c.driver.title, c.state.name(), &pkgs, &c.reason].join("\t"));
+                continue;
+            }
+            let st = match c.state { State::Recommended => green("recommended"), State::Available => String::from("available"), State::Unsupported => yellow("unsupported") };
+            println!("    {:<12} {}: {}", c.driver.id, c.driver.title, st);
+            if !c.reason.is_empty() { println!("                 {}", dim(&c.reason)); }
+        }
+        if let Some(n) = g.filter(|_| !tsv).and_then(linux_note) { println!("    {}", dim(&n)); }
+    }
+    0
+}
+
+fn report(hw_file: Option<&str>) -> i32 {
+    let p = hw_file.unwrap_or(hw::PROC);
+    print!("{}", fs::read_to_string(p).unwrap_or_else(|e| format!("{}: {}\n", p, sys::strerror(e))));
+    if hw_file.is_some() { return 0; }
+    // class 03 (display controllers) and everything from NVIDIA (audio, USB-C)
     for l in fs::read_to_string("/proc/pci").unwrap_or_default().lines() {
-        if l.contains(" 03") || l.to_ascii_lowercase().contains("vga") || l.contains("10de:") { println!("pci: {}", l); }
+        if l.contains(" 03") || l.contains("10de:") { println!("pci: {}", l); }
     }
     let u = sys::uname();
     println!("kernel: {} {}", u.sysname, u.release);
+    println!("invidio: {}", VERSION);
+    print!("{}", fs::read_to_string(setup::CONF).unwrap_or_default());
     0
 }
 
-/// Packages for the GPUs found: what works on FreeTNU today.
-fn packages(list: &[Gpu]) -> Vec<&'static str> {
-    let mut p = vec!["mesa-dri-gallium", "mesa-egl", "mesa-gbm", "mesa-gl", "mesa-gles", "mesa-utils", "vulkan-loader", "mesa-vulkan-swrast", "vulkan-tools"];
-    if list.iter().any(|g| g.vendor == "intel" && !g.family.contains("unknown")) { p.push("brightnessctl"); }
-    p
-}
-
-fn install(dry: bool) -> i32 {
-    let (list, _, _) = gpus();
-    if list.is_empty() { eprintln!("invidio: no GPU found"); return 1; }
-    for g in &list {
-        println!("{} {} {}", b("found:"), g.vendor.to_ascii_uppercase(), g.family);
-        if g.vendor == "nvidia" {
-            println!("  The NVIDIA driver cannot be installed: it is a Linux kernel module (and a glibc user space).");
-            println!("  FreeTNU renders with Mesa on the CPU; the GPU can be powered down: invidio power off");
-        }
-    }
-    let pkgs = packages(&list);
+/// The packages of the configured driver, or of the recommended one.
+fn install(reg: &[Driver], hw: &Hardware, dry: bool) -> i32 {
+    let conf = setup::conf_get("", "driver").and_then(|id| registry::verify(reg, hw, &id).ok());
+    let first = hw.gpus.iter().find(|g| g.boot).or(hw.gpus.first());
+    let Some(d) = conf.or_else(|| registry::choices(reg, hw, first).into_iter().find(|c| c.state == State::Recommended).map(|c| c.driver)) else { return fail("no usable driver") };
+    let pkgs = d.packages_for(hw);
+    println!("{} {} ({})", b("driver:"), d.id, d.title);
     println!("{} {}", b("packages:"), pkgs.join(" "));
     if dry { return 0; }
-    if sys::geteuid() != 0 { eprintln!("invidio: run as root (sudo invidio install)"); return 1; }
-    let mut argv = vec!["tpkg", "install", "-y"];
-    argv.extend(pkgs.iter());
-    if process::run(&["tpkg", "update"]) != 0 { return 1; }
-    let r = process::run(&argv);
-    if r == 0 { let _ = process::run(&["tpkg", "triggers"]); println!("{}", green("Graphics stack installed.")); }
-    r
+    if sys::geteuid() != 0 { return fail("run as root (sudo invidio install)"); }
+    match setup::install_packages("", &pkgs) { Ok(()) => { println!("{}", green("The graphics stack is installed.")); 0 } Err(e) => fail(&e) }
 }
 
 // ---------------------------------------------------------------- backlight
@@ -165,85 +155,141 @@ fn brightness_now() -> Option<(u64, u64)> {
     Some((cur, max))
 }
 
-fn brightness(arg: Option<&str>) -> i32 {
-    let Some(dir) = backlight_dir() else { eprintln!("invidio: no controllable backlight (see: invidio report)"); return 1; };
-    let Some((cur, max)) = brightness_now() else { return 1 };
-    let Some(a) = arg else { println!("{}%  ({} of {})", if max > 0 { cur * 100 / max } else { 0 }, cur, max); return 0; };
+fn brightness(arg: Option<&str>) -> Result<(), String> {
+    let dir = backlight_dir().ok_or("no controllable backlight (see: invidio report)")?;
+    let (cur, max) = brightness_now().filter(|(_, m)| *m > 0).ok_or_else(|| format!("{}: cannot read the brightness", dir))?;
+    let Some(a) = arg else { println!("{}%  ({} of {})", cur * 100 / max, cur, max); return Ok(()); };
     // N (raw), N%, +N%, -N%
-    let pct = |s: &str| -> Option<i64> { s.strip_suffix('%')?.parse::<i64>().ok() };
-    let target: i64 = if let Some(r) = a.strip_prefix('+') { cur as i64 + pct(r).map_or(r.parse().unwrap_or(0), |p| p * max as i64 / 100) }
-        else if let Some(r) = a.strip_prefix('-') { cur as i64 - pct(r).map_or(r.parse().unwrap_or(0), |p| p * max as i64 / 100) }
-        else if let Some(p) = pct(a) { p * max as i64 / 100 }
-        else { match a.parse() { Ok(v) => v, Err(_) => { eprintln!("usage: invidio brightness [N | N% | +N% | -N%]"); return 2; } } };
+    let (sign, n) = match a.as_bytes().first() { Some(b'+') => (1, &a[1..]), Some(b'-') => (-1, &a[1..]), _ => (0, a) };
+    let (n, percent) = match n.strip_suffix('%') { Some(n) => (n, true), None => (n, false) };
+    let n = n.parse::<u32>().map_err(|_| String::from("usage: invidio brightness [N | N% | +N% | -N%]"))? as i64;
+    let n = if percent { n * max as i64 / 100 } else { n };
+    let target = if sign == 0 { n } else { cur as i64 + sign * n };
     // never fully dark by accident: 1% minimum
     let t = target.clamp((max as i64 / 100).max(1), max as i64);
-    if fs::write(&format!("{}/brightness", dir), format!("{}\n", t).as_bytes()).is_err() {
-        eprintln!("invidio: cannot set the brightness (run as root, or from the desktop's brightness control)");
-        return 1;
-    }
-    println!("{}%", t as u64 * 100 / max.max(1));
-    0
+    fs::write(&format!("{}/brightness", dir), format!("{}\n", t).as_bytes())
+        .map_err(|e| format!("cannot set the brightness: {} (run as root, or use the desktop's brightness control)", sys::strerror(e)))?;
+    println!("{}%", t as u64 * 100 / max);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- discrete GPU power
 
-fn power(arg: Option<&str>, boot: bool) -> i32 {
-    let (list, _, _) = gpus();
-    let sec: Vec<&Gpu> = list.iter().filter(|g| !g.boot).collect();
-    if sec.is_empty() { println!("No secondary GPU: the only GPU drives the display."); return 0; }
-    let Some(a) = arg else {
-        for g in &sec { println!("{} {} {}: {}", g.addr, g.vendor.to_ascii_uppercase(), g.family, if g.power == "D3hot" { "off" } else { "on" }); }
+fn power(hw: &Hardware, arg: Option<&str>, boot: bool) -> i32 {
+    let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
+    let on = match arg { None => None, Some("on") => Some(true), Some("off") => Some(false), _ => { eprintln!("usage: invidio power [on|off] [--boot]"); return 2; } };
+    if spare.is_empty() { println!("No discrete GPU besides the one of the display."); return 0; }
+    let Some(on) = on else {
+        for g in &spare { println!("{} {}: {}", g.addr, g.label(), match g.power.as_str() { "D3hot" => "off", "?" => "cannot be controlled", _ => "on" }); }
         return 0;
     };
-    let want = match a { "off" => "auto", "on" => "on", _ => { eprintln!("usage: invidio power [on|off] [--boot]"); return 2; } };
-    if sys::geteuid() != 0 { eprintln!("invidio: run as root (sudo invidio power {})", a); return 1; }
-    let mut rc = 0;
-    for g in &sec {
-        let p = format!("/sys/bus/pci/devices/0000:{}/power/control", g.addr);
-        if fs::write(&p, want.as_bytes()).is_err() { eprintln!("invidio: {}: cannot change the power state", g.addr); rc = 1; }
-        else { println!("{} {} {}: {}", g.addr, g.vendor.to_ascii_uppercase(), g.family, if want == "auto" { "powered off" } else { "powered on" }); }
-    }
+    let word = if on { "on" } else { "off" };
+    if sys::geteuid() != 0 { return fail(&format!("run as root (sudo invidio power {})", word)); }
+    let errors = setup::set_power(&spare, on);
+    for e in &errors { fail(e); }
+    if !errors.is_empty() { return 1; }
     if boot {
-        let mut c: Vec<String> = fs::read_to_string(CONF).unwrap_or_default().lines().filter(|l| !l.starts_with("dgpu=")).map(String::from).collect();
-        c.push(format!("dgpu={}", a));
-        let _ = fs::write(CONF, (c.join("\n") + "\n").as_bytes());
-        println!("Applied at every boot ({}).", CONF);
-    }
-    rc
-}
-
-/// At boot (bootd): apply /etc/invidio.conf
-fn boot() -> i32 {
-    let c = fs::read_to_string(CONF).unwrap_or_default();
-    for l in c.lines() {
-        if let Some(v) = l.strip_prefix("dgpu=") { let _ = power(Some(v.trim()), false); }
-        if let Some(v) = l.strip_prefix("brightness=") { let _ = brightness(Some(v.trim())); }
+        if let Err(e) = setup::conf_set("", &[("dgpu", Some(word))]) { return fail(&e); }
+        println!("Applied at every boot ({}).", setup::CONF);
     }
     0
 }
 
+// ---------------------------------------------------------------- command line
+
 fn help() {
     println!("invidio {} — graphics hardware manager for FreeTNU", VERSION);
     println!();
-    println!("  invidio [status]            GPUs found and what FreeTNU does with them");
-    println!("  invidio install [--dry-run] install the graphics stack for this hardware");
+    println!("  invidio [status]            GPUs found, the driver in use, what FreeTNU does with them");
+    println!("  invidio drivers [--tsv]     the drivers for this hardware and which ones work");
+    println!("  invidio setup --driver ID [--dgpu on|off] [--root DIR] [--no-packages] [--dry-run] [-y]");
+    println!("                              choose a driver: installs its packages, writes {}", setup::CONF);
+    println!("  invidio check [--root DIR]  is the configured driver usable? (exit status 1: no)");
+    println!("  invidio install [--dry-run] install the packages of the driver");
     println!("  invidio brightness [N%|+N%|-N%]   panel backlight");
     println!("  invidio power [on|off] [--boot]   power the discrete GPU (NVIDIA Optimus) up or down");
     println!("  invidio report              details for a bug report");
+    println!();
+    println!("  --proc-file FILE  read FILE in place of {} (for tests: status, drivers,", hw::PROC);
+    println!("                    check, report, install --dry-run, setup with --dry-run or --root)");
+}
+
+fn usage(e: &str) -> i32 { eprintln!("invidio: {} (see: invidio help)", e); 2 }
+
+/// --root: an absolute path to another system. "/" is the running one.
+fn root_dir(v: &str) -> Result<String, &'static str> {
+    if !v.starts_with('/') || v.split('/').any(|c| c == "..") { return Err("--root needs an absolute path"); }
+    let r = v.trim_end_matches('/').to_string();
+    // another name of the running system: its settings would be written, not applied
+    if !r.is_empty() { if let (Ok(a), Ok(b)) = (sys::stat(&r), sys::stat("/")) { if (a.dev, a.ino) == (b.dev, b.ino) { return Ok(String::new()); } } }
+    Ok(r)
 }
 
 fn main() -> i32 {
     let a: Vec<String> = tnu::env::args().into_iter().skip(1).collect();
-    let flag = |f: &str| a.iter().any(|x| x == f);
-    let pos: Vec<&str> = a.iter().filter(|x| !x.starts_with("--")).map(|s| s.as_str()).collect();
-    match pos.first().copied().unwrap_or("status") {
-        "status" | "list" | "detect" => status(),
-        "install" => install(flag("--dry-run")),
-        "brightness" | "bl" => brightness(pos.get(1).copied()),
-        "power" => power(pos.get(1).copied(), flag("--boot")),
-        "report" => report(),
-        "boot" => boot(),
-        "version" | "--version" => { println!("invidio {}", VERSION); 0 }
-        _ => { help(); if flag("--help") || pos.first() == Some(&"help") { 0 } else { 2 } }
+    let mut pos: Vec<&str> = Vec::new();
+    let (mut driver, mut dgpu, mut root, mut file) = (None, None, None, None);
+    let (mut tsv, mut boot_too, mut dry, mut yes, mut packages) = (false, false, false, false, true);
+    let mut used: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < a.len() {
+        let (name, inline) = match a[i].split_once('=') { Some((n, v)) if n.starts_with("--") => (n, Some(v)), _ => (a[i].as_str(), None) };
+        let takes = matches!(name, "--driver" | "--dgpu" | "--root" | "--proc-file");
+        let val = if takes { match inline.or_else(|| { i += 1; a.get(i).map(|s| s.as_str()) }) { Some(v) if !v.is_empty() => v, _ => return usage(&format!("{} needs a value", name)) } } else { "" };
+        if inline.is_some() && !takes { return usage(&format!("unknown option {}", name)); }
+        match name {
+            "--driver" => driver = Some(val.to_string()),
+            "--dgpu" => dgpu = Some(match val { "on" => true, "off" => false, _ => return usage("--dgpu is on or off") }),
+            "--root" => root = Some(match root_dir(val) { Ok(r) => r, Err(e) => return usage(e) }),
+            "--proc-file" => file = Some(val),
+            "--tsv" => tsv = true, "--boot" => boot_too = true, "--dry-run" => dry = true, "-y" | "--yes" => yes = true, "--no-packages" => packages = false,
+            "--help" | "-h" => { help(); return 0; }
+            "--version" => { println!("invidio {}", VERSION); return 0; }
+            // `invidio brightness -5%` is a value
+            n if n.starts_with("--") || (n.starts_with('-') && !n[1..].starts_with(|c: char| c.is_ascii_digit())) => return usage(&format!("unknown option {}", n)),
+            _ => { pos.push(&a[i]); i += 1; continue; }
+        }
+        used.push(name);
+        i += 1;
+    }
+    let cmd = pos.first().copied().unwrap_or("status");
+    // options that do not belong to the command are mistakes, not noise
+    let allowed: &[&str] = match cmd {
+        "status" | "list" | "detect" | "report" => &["--proc-file"],
+        "drivers" => &["--proc-file", "--tsv"],
+        "check" => &["--proc-file", "--root"],
+        "install" => &["--proc-file", "--dry-run", "-y", "--yes"],
+        "setup" => &["--proc-file", "--driver", "--dgpu", "--root", "--no-packages", "--dry-run", "-y", "--yes"],
+        "power" => &["--boot"],
+        _ => &[],
+    };
+    if let Some(o) = used.iter().find(|o| !allowed.contains(o)) { return usage(&format!("{} does not go with '{}'", o, cmd)); }
+    if pos.len() > if matches!(cmd, "power" | "brightness" | "bl") { 2 } else { 1 } { return usage(&format!("unexpected argument '{}'", pos[pos.len() - 1])); }
+    match cmd {
+        "help" => { help(); return 0; }
+        "version" => { println!("invidio {}", VERSION); return 0; }
+        "report" => return report(file),
+        "brightness" | "bl" => return match brightness(pos.get(1).copied()) { Ok(()) => 0, Err(e) => fail(&e) },
+        "status" | "list" | "detect" | "drivers" | "check" | "install" | "setup" | "power" | "boot" => {}
+        c => return usage(&format!("unknown command '{}'", c)),
+    }
+    // a simulated machine must not change the real one
+    let root = root.unwrap_or_default();
+    if file.is_some() && (cmd == "install" && !dry || cmd == "setup" && !dry && root.is_empty()) { return usage("--proc-file only goes with --dry-run (setup: or --root)"); }
+    let (reg, errors) = registry::load();
+    for e in &errors { eprintln!("invidio: {}", e); }
+    let hw = hw::detect(file);
+    if cmd == "boot" { return setup::boot(&reg, &hw, |v| brightness(Some(v))); }
+    let hw = match hw { Ok(h) => h, Err(e) => return fail(&e) };
+    match cmd {
+        "drivers" => drivers(&reg, &hw, tsv),
+        "check" => setup::check(&reg, &hw, &root),
+        "install" => install(&reg, &hw, dry),
+        "power" => power(&hw, pos.get(1).copied(), boot_too),
+        "setup" => {
+            let Some(driver) = driver else { return usage(&format!("setup needs --driver ID, for example --driver {}", SOFTWARE)) };
+            match setup::setup(&reg, &hw, &setup::Options { driver, dgpu, root, packages, yes, dry }) { Ok(()) => 0, Err(e) => fail(&e) }
+        }
+        _ => status(&reg, &hw, file.is_some()),
     }
 }

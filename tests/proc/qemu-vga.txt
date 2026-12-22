@@ -1,0 +1,3 @@
+drivers: simpledrm
+gpu: 00:01.0 vendor=qemu id=1234:1111 family="QEMU standard VGA" gen=0 boot_display=1 power=? driver=simpledrm
+backlight: method=none level=0 max=0

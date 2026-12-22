@@ -1,0 +1,12 @@
+# not a real machine: one GPU per generation, and one newer than the table
+drivers: simpledrm
+gpu: 01:00.0 vendor=nvidia id=10de:1180 family="Kepler" gen=0 boot_display=1 power=D0 driver=simpledrm
+gpu: 02:00.0 vendor=nvidia id=10de:1401 family="Maxwell" gen=0 boot_display=0 power=D0 driver=none
+gpu: 03:00.0 vendor=nvidia id=10de:1b80 family="Pascal" gen=0 boot_display=0 power=D0 driver=none
+gpu: 04:00.0 vendor=nvidia id=10de:1d81 family="Volta" gen=0 boot_display=0 power=D0 driver=none
+gpu: 05:00.0 vendor=nvidia id=10de:1f02 family="Turing" gen=0 boot_display=0 power=D0 driver=none
+gpu: 06:00.0 vendor=nvidia id=10de:2204 family="Ampere" gen=0 boot_display=0 power=D0 driver=none
+gpu: 07:00.0 vendor=nvidia id=10de:2684 family="Ada Lovelace" gen=0 boot_display=0 power=D0 driver=none
+gpu: 08:00.0 vendor=nvidia id=10de:2b85 family="Blackwell" gen=0 boot_display=0 power=D0 driver=none
+gpu: 09:00.0 vendor=nvidia id=10de:3f00 family="unknown NVIDIA GPU" gen=0 boot_display=0 power=D0 driver=none
+backlight: method=none level=0 max=0

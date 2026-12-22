@@ -1,0 +1,3 @@
+01:00.0	nvidia	Blackwell GB205 (GeForce RTX 5070)	software	Software rendering (Mesa llvmpipe and lavapipe)	recommended	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils vulkan-loader mesa-vulkan-swrast vulkan-tools	
+01:00.0	nvidia	Blackwell GB205 (GeForce RTX 5070)	nouveau	nouveau (open source, Linux kernel)	unsupported	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils	The nouveau driver is part of the Linux kernel and has not been ported to FreeTNU yet.
+01:00.0	nvidia	Blackwell GB205 (GeForce RTX 5070)	nvidia-open	NVIDIA open kernel modules	unsupported		NVIDIA's open modules (branch 580 or later) are built for the Linux kernel and have not been ported to FreeTNU.

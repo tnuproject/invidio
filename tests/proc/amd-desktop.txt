@@ -1,0 +1,4 @@
+drivers: simpledrm
+gpu: 03:00.0 vendor=amd id=1002:744c family="Navi 3x (RDNA3)" gen=0 boot_display=1 power=D0 driver=simpledrm
+gpu: 0f:00.0 vendor=amd id=1002:164e family="AMD GPU" gen=0 boot_display=0 power=D0 driver=none
+backlight: method=none level=0 max=0

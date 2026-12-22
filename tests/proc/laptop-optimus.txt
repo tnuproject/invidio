@@ -1,0 +1,5 @@
+drivers: simpledrm
+gpu: 00:02.0 vendor=intel id=8086:9a49 family="Tiger Lake (Xe, Gen12)" gen=12 boot_display=1 power=D0 driver=simpledrm
+gpu: 01:00.0 vendor=nvidia id=10de:25a2 family="Ampere" gen=0 boot_display=0 power=D0 driver=none
+backlight: method=edp-aux-dpcd level=52428 max=65535
+pwm: disabled (ctl 0x00000000)

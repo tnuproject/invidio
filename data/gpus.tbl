@@ -1,0 +1,173 @@
+# GPUs by PCI device id: vendor|first-last|class|name[|Linux driver branch|open modules]
+#
+# The first line that matches wins, so exceptions come before their range.
+# class: integrated or discrete. The last two fields are for NVIDIA only and
+# are information: the branch of NVIDIA's driver that supports the chip on
+# Linux, and whether NVIDIA's open kernel modules cover it (Turing and later;
+# the only choice from Blackwell on).
+
+# --- NVIDIA. Fermi shares some ranges with Kepler, so it is listed by chip
+10de|06c0-06df|discrete|Fermi GF100 (GeForce GTX 400 series)|390, legacy|no
+10de|0dc0-0dff|discrete|Fermi GF106/GF108 (GeForce GT 400/500 series)|390, legacy|no
+10de|0e22-0e3f|discrete|Fermi GF104 (GeForce GTX 460)|390, legacy|no
+10de|0f00-0f0f|discrete|Fermi GF108 (GeForce GT 600/700 series)|390, legacy|no
+10de|0fc0-0fff|discrete|Kepler GK107 (GeForce GT/GTX 600/700 series)|470, legacy|no
+10de|1000-103f|discrete|Kepler GK110 (GeForce GTX 780/TITAN, Tesla K20/K40/K80)|470, legacy|no
+10de|1040-109f|discrete|Fermi GF110/GF119 (GeForce GTX 500 series)|390, legacy|no
+10de|1140-117f|discrete|Fermi GF117 (GeForce 600M/700M/800M)|390, legacy|no
+10de|1180-11bf|discrete|Kepler GK104 (GeForce GTX 600/700 series)|470, legacy|no
+10de|11c0-11ff|discrete|Kepler GK106 (GeForce GTX 650 Ti/660)|470, legacy|no
+10de|1200-127f|discrete|Fermi GF114/GF116 (GeForce GTX 500 series)|390, legacy|no
+10de|1280-12bf|discrete|Kepler GK208 (GeForce GT 710/720/730)|470, legacy|no
+10de|130b|discrete|Kepler GK110|470, legacy|no
+10de|1340-137f|discrete|Maxwell GM108 (GeForce 800M/900M series)|580|no
+10de|1380-13bd|discrete|Maxwell GM107 (GeForce GTX 750, 800M/900M series)|580|no
+10de|13be-13ff|discrete|Maxwell GM204 (GeForce GTX 970/980)|580|no
+10de|1400-143f|discrete|Maxwell GM206 (GeForce GTX 950/960)|580|no
+10de|15c0-15ff|discrete|Pascal GP100 (Tesla P100)|580|no
+10de|1600-167f|discrete|Maxwell GM204 (GeForce GTX 900M series)|580|no
+10de|1720-172f|discrete|Pascal GP100|580|no
+10de|1740-17bf|discrete|Maxwell GM107/GM108 (GeForce 900M, MX110/MX130)|580|no
+10de|17c0-17ff|discrete|Maxwell GM200 (GeForce GTX 980 Ti/TITAN X)|580|no
+10de|1b00-1b7f|discrete|Pascal GP102 (GeForce GTX 1080 Ti/TITAN Xp)|580|no
+10de|1b80-1bff|discrete|Pascal GP104 (GeForce GTX 1070/1080)|580|no
+10de|1c00-1c7f|discrete|Pascal GP106 (GeForce GTX 1060)|580|no
+10de|1c80-1cff|discrete|Pascal GP107 (GeForce GTX 1050)|580|no
+10de|1d00-1d7f|discrete|Pascal GP108 (GeForce GT 1030, MX150/MX250)|580|no
+10de|1d80-1dff|discrete|Volta GV100 (TITAN V, Tesla V100)|580|no
+10de|1e00-1e7f|discrete|Turing TU102 (GeForce RTX 2080 Ti)|580 or later|yes
+10de|1e80-1eff|discrete|Turing TU104 (GeForce RTX 2070 SUPER/2080)|580 or later|yes
+10de|1f00-1f7f|discrete|Turing TU106 (GeForce RTX 2060/2070)|580 or later|yes
+10de|1f80-1fff|discrete|Turing TU117 (GeForce GTX 1650, MX450/MX550)|580 or later|yes
+10de|2080-20ff|discrete|Ampere GA100 (NVIDIA A100)|580 or later|yes
+10de|2180-21ff|discrete|Turing TU116 (GeForce GTX 1650 SUPER/1660)|580 or later|yes
+10de|2200-227f|discrete|Ampere GA102 (GeForce RTX 3080/3090)|580 or later|yes
+10de|2300-23ff|discrete|Hopper GH100 (NVIDIA H100/H200)|580 or later|yes
+10de|2400-247f|discrete|Ampere GA103 (GeForce RTX 30 series)|580 or later|yes
+10de|2480-24ff|discrete|Ampere GA104 (GeForce RTX 3060 Ti/3070)|580 or later|yes
+10de|2500-257f|discrete|Ampere GA106 (GeForce RTX 3050/3060)|580 or later|yes
+10de|25a6-25a7|discrete|Ampere GA107 (GeForce MX570)|580 or later|yes
+10de|25a9|discrete|Ampere GA107 (GeForce RTX 2050)|580 or later|yes
+10de|25aa|discrete|Ampere GA107 (GeForce MX570)|580 or later|yes
+10de|25ad|discrete|Ampere GA107 (GeForce RTX 2050)|580 or later|yes
+10de|25ed|discrete|Ampere GA107 (GeForce RTX 2050)|580 or later|yes
+10de|2580-25ff|discrete|Ampere GA107 (GeForce RTX 3050)|580 or later|yes
+10de|2680-26ff|discrete|Ada Lovelace AD102 (GeForce RTX 4090)|580 or later|yes
+10de|2700-277f|discrete|Ada Lovelace AD103 (GeForce RTX 4080)|580 or later|yes
+10de|2780-27ff|discrete|Ada Lovelace AD104 (GeForce RTX 4070)|580 or later|yes
+10de|2800-287f|discrete|Ada Lovelace AD106 (GeForce RTX 4060 Ti/4070 Laptop)|580 or later|yes
+10de|2880-28ff|discrete|Ada Lovelace AD107 (GeForce RTX 4050/4060)|580 or later|yes
+10de|2900-29ff|discrete|Blackwell GB100/GB102 (NVIDIA B200)|580 or later|only
+10de|2b80-2bff|discrete|Blackwell GB202 (GeForce RTX 5090)|580 or later|only
+10de|2c00-2c7f|discrete|Blackwell GB203 (GeForce RTX 5070 Ti/5080)|580 or later|only
+10de|2d00-2d7f|discrete|Blackwell GB206 (GeForce RTX 5060/5070 Laptop)|580 or later|only
+10de|2d80-2dff|discrete|Blackwell GB207 (GeForce RTX 5050)|580 or later|only
+10de|2f00-2f7f|discrete|Blackwell GB205 (GeForce RTX 5070)|580 or later|only
+10de|2900-2fff|discrete|Blackwell (GeForce RTX 50 series)|580 or later|only
+10de|3180-31ff|discrete|Blackwell Ultra GB110 (NVIDIA B300)|580 or later|only
+10de|3340-337f|discrete|Blackwell Ultra GB120|580 or later|only
+10de|0000-12ff|discrete|NVIDIA GPU older than Kepler|340 or 390, legacy|no
+
+# --- Intel (the gen= the kernel reports is its display generation)
+8086|0042-004a|integrated|Ironlake (Gen5)
+8086|0100-012f|integrated|Sandy Bridge (Gen6)
+8086|0150-016f|integrated|Ivy Bridge (Gen7)
+8086|0f30-0f3f|integrated|Bay Trail (Gen7)
+8086|0400-042f|integrated|Haswell (Gen7.5)
+8086|0a00-0a2f|integrated|Haswell (Gen7.5)
+8086|0d00-0d3f|integrated|Haswell (Gen7.5)
+8086|1600-163f|integrated|Broadwell (Gen8)
+8086|22b0-22b3|integrated|Cherry Trail / Braswell (Gen8)
+8086|1900-19ff|integrated|Skylake (Gen9)
+8086|5900-59ff|integrated|Kaby Lake (Gen9.5)
+8086|87c0-87ca|integrated|Kaby Lake (Gen9.5)
+8086|3e90-3eff|integrated|Coffee Lake (Gen9.5)
+8086|9b00-9bff|integrated|Comet Lake (Gen9.5)
+8086|3184-3185|integrated|Gemini Lake (Gen9.5)
+8086|5a40-5a5f|integrated|Cannon Lake (Gen10)
+8086|5a80-5aff|integrated|Apollo Lake (Gen9)
+8086|8a50-8a71|integrated|Ice Lake (Gen11)
+8086|4500-457f|integrated|Elkhart Lake (Gen11)
+8086|4e50-4e7f|integrated|Jasper Lake (Gen11)
+8086|9840-9841|integrated|Lakefield (Gen11)
+8086|9a40-9aff|integrated|Tiger Lake (Xe, Gen12)
+8086|4c80-4c9f|integrated|Rocket Lake (Xe, Gen12)
+8086|4600-46ff|integrated|Alder Lake (Xe, Gen12)
+8086|a700-a7ff|integrated|Raptor Lake (Xe, Gen12)
+8086|4905-4908|discrete|DG1 (Xe)
+8086|4f80-4f8f|discrete|Arc Alchemist (Xe-HPG)
+8086|5690-56ff|discrete|Arc Alchemist (Xe-HPG)
+8086|7d00-7dff|integrated|Meteor Lake / Arrow Lake (Xe-LPG)
+8086|b640|integrated|Arrow Lake (Xe-LPG)
+8086|6400-64ff|integrated|Lunar Lake (Xe2)
+8086|e200-e2ff|discrete|Battlemage (Xe2)
+8086|b080-b0bf|integrated|Panther Lake (Xe3)
+
+# --- AMD: processors with graphics first
+1002|1114|integrated|Krackan Point (RDNA 3.5)
+1002|1300-131f|integrated|Kaveri (GCN 2)
+1002|13c0|integrated|Granite Ridge (RDNA 2)
+1002|1435|integrated|Steam Deck OLED (RDNA 2)
+1002|1506|integrated|Mendocino (RDNA 2)
+1002|150e|integrated|Strix Point (RDNA 3.5)
+1002|1586|integrated|Strix Halo (RDNA 3.5)
+1002|15bf|integrated|Phoenix (RDNA 3)
+1002|15c8|integrated|Phoenix 2 (RDNA 3)
+1002|15d8|integrated|Picasso / Raven 2 (Vega)
+1002|15dd|integrated|Raven Ridge (Vega)
+1002|15e7|integrated|Barcelo (Vega)
+1002|1636|integrated|Renoir (Vega)
+1002|1638|integrated|Cezanne (Vega)
+1002|163f|integrated|Van Gogh, Steam Deck (RDNA 2)
+1002|164c|integrated|Lucienne (Vega)
+1002|164e|integrated|Raphael (RDNA 2)
+1002|164f|integrated|Phoenix (RDNA 3)
+1002|164d|integrated|Rembrandt (RDNA 2)
+1002|1681|integrated|Rembrandt (RDNA 2)
+1002|1900-190f|integrated|Hawk Point (RDNA 3)
+1002|9640-964f|integrated|Llano (TeraScale)
+1002|9800-980f|integrated|Brazos (TeraScale)
+1002|9830-985f|integrated|Kabini / Mullins (GCN 2)
+1002|9870-98ff|integrated|Carrizo / Stoney Ridge (GCN 3)
+1002|9900-99ff|integrated|Trinity / Richland (TeraScale)
+# and graphics cards
+1002|6600-666f|discrete|Radeon HD 7000/8000, R5/R7 200/300 (GCN 1/2)
+1002|66a0-66af|discrete|Vega 20 (Radeon VII)
+1002|6700-677f|discrete|Radeon HD 6000 (TeraScale)
+1002|6780-67bf|discrete|Radeon HD 7900, R9 200/300 (GCN 1/2)
+1002|67c0-67ff|discrete|Polaris (Radeon RX 400/500)
+1002|6800-683f|discrete|Radeon HD 7700/7800, R7/R9 200/300 (GCN 1)
+1002|6860-687f|discrete|Vega 10 (Radeon RX Vega)
+1002|6840-68ff|discrete|Radeon HD 5000/6000 (TeraScale)
+1002|6900-693f|discrete|Topaz / Tonga (GCN 3)
+1002|6940-699f|discrete|Polaris (Radeon RX 500, RX Vega M)
+1002|69a0-69af|discrete|Vega 12 (Radeon Pro Vega 16/20)
+1002|6fdf|discrete|Polaris (Radeon RX 580)
+1002|7300-730f|discrete|Fiji (Radeon R9 Fury/Nano)
+1002|7310-733f|discrete|Navi 10 (Radeon RX 5600/5700, RDNA)
+1002|7340-735f|discrete|Navi 14 (Radeon RX 5500, RDNA)
+1002|7360-737f|discrete|Navi 12 (Radeon Pro 5600M, RDNA)
+1002|7380-739f|discrete|Arcturus (Instinct MI100)
+1002|73f0|discrete|Navi 33 (Radeon RX 7600M XT, RDNA 3)
+1002|73a0-73bf|discrete|Navi 21 (Radeon RX 6800/6900, RDNA 2)
+1002|73c0-73df|discrete|Navi 22 (Radeon RX 6700, RDNA 2)
+1002|73e0-73ff|discrete|Navi 23 (Radeon RX 6600, RDNA 2)
+1002|7400-741f|discrete|Aldebaran (Instinct MI200)
+1002|7420-743f|discrete|Navi 24 (Radeon RX 6400/6500, RDNA 2)
+1002|7440-745f|discrete|Navi 31 (Radeon RX 7900, RDNA 3)
+1002|7460-747f|discrete|Navi 32 (Radeon RX 7700/7800, RDNA 3)
+1002|7480-749f|discrete|Navi 33 (Radeon RX 7600, RDNA 3)
+1002|74a0-74bf|discrete|Aqua Vanjaram (Instinct MI300)
+1002|7550-755f|discrete|Navi 48 (Radeon RX 9070, RDNA 4)
+1002|7590-759f|discrete|Navi 44 (Radeon RX 9060, RDNA 4)
+
+# --- server management controllers and virtual machines
+1a03|0000-ffff|integrated|ASPEED AST (server management controller)
+102b|0000-ffff|integrated|Matrox G200 (server management controller)
+1234|1111|virtual|QEMU standard VGA
+1af4|1050|virtual|virtio-gpu
+15ad|0000-ffff|virtual|VMware SVGA
+80ee|beef|virtual|VirtualBox VGA
+1b36|0100|virtual|QXL (SPICE)
+1013|00b8|virtual|Cirrus Logic GD 5446 (QEMU)
+1414|0000-ffff|virtual|Hyper-V video

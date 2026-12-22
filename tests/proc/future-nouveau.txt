@@ -1,0 +1,6 @@
+# the reference laptop with a kernel that does not exist yet: it has nouveau
+# and i915, so both become selectable without any change to invidio
+drivers: simpledrm i915 nouveau
+gpu: 00:02.0 vendor=intel id=8086:9a49 family="Tiger Lake (Xe, Gen12)" gen=12 boot_display=1 power=D0 driver=i915
+gpu: 01:00.0 vendor=nvidia id=10de:25a2 family="Ampere" gen=0 boot_display=0 power=D0 driver=nouveau
+backlight: method=edp-aux-dpcd level=52428 max=65535

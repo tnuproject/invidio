@@ -1,0 +1,4 @@
+03:00.0	amd	Navi 31 (Radeon RX 7900, RDNA 3)	software	Software rendering (Mesa llvmpipe and lavapipe)	recommended	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils vulkan-loader mesa-vulkan-swrast vulkan-tools	
+03:00.0	amd	Navi 31 (Radeon RX 7900, RDNA 3)	amdgpu	AMD amdgpu (open source, Linux kernel)	unsupported	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils	The amdgpu driver is part of the Linux kernel and has not been ported to FreeTNU.
+0f:00.0	amd	Raphael (RDNA 2)	software	Software rendering (Mesa llvmpipe and lavapipe)	recommended	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils vulkan-loader mesa-vulkan-swrast vulkan-tools	
+0f:00.0	amd	Raphael (RDNA 2)	amdgpu	AMD amdgpu (open source, Linux kernel)	unsupported	mesa-dri-gallium mesa-egl mesa-gbm mesa-gl mesa-gles mesa-utils	The amdgpu driver is part of the Linux kernel and has not been ported to FreeTNU.
