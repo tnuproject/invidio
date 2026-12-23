@@ -160,12 +160,16 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     let need = if o.packages { missing(&o.root, &d.packages_for(hw)) } else { Vec::new() };
     if !need.is_empty() && !o.root.is_empty() && !fs::exists(&format!("{}/usr/bin/tpkg", o.root)) { return Err(format!("{}: no FreeTNU system to install packages in (use --no-packages)", o.root)); }
 
+    // the second GPU of a laptop: its driver is installed next to the one of
+    // the display, which the desktop goes on using
+    let side = auto.is_none() && d.kernel == "nvidia" && needs_spare(d, hw);
     match &auto {
         Some(s) => println!("Driver:   automatic; now {} ({}): {}", d.id, d.title, s.why),
         None => println!("Driver:   {} ({})", d.id, d.title),
     }
     if let Some(on) = dgpu { println!("Discrete GPU: {} at every boot", if on { "on" } else { "powered off" }); }
     if !need.is_empty() { println!("Packages: {}", need.join(" ")); }
+    if side { println!("The desktop stays on the GPU of the display; `nvidia-run PROGRAM` uses this one."); }
     println!("Settings: {}{}", o.root, CONF);
     if o.dry { println!("Nothing was changed (--dry-run)."); return Ok(()); }
     if sys::geteuid() != 0 { return Err(String::from("run as root (sudo invidio setup ...)")); }
@@ -176,12 +180,13 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     }
     install_packages(&o.root, &need)?;
     fs::mkdir_p(&etc, 0o755).map_err(|e| format!("{}: {}", etc, sys::strerror(e)))?;
-    let mut set = vec![("driver", if auto.is_some() { None } else { Some(d.id.as_str()) })];
+    let mut set = Vec::new();
+    if !side { set.push(("driver", if auto.is_some() { None } else { Some(d.id.as_str()) })); }
     if let Some(on) = dgpu { set.push(("dgpu", Some(if on { "on" } else { "off" }))); } else if spare.is_empty() { set.push(("dgpu", None)); }
     conf_set(&o.root, &set)?;
     if o.root.is_empty() {
         let why = auto.as_ref().map_or(format!("driver={} in {}", d.id, CONF), |s| s.why.clone());
-        activate(d, &why, None)?;
+        if side { let _ = fs::write("/proc/sys/kernel/kmod_load", b"@gfx"); } else { activate(d, &why, None)?; }
         if let Some(on) = dgpu { let e = set_power(&spare, on); if !e.is_empty() { return Err(format!("the settings are saved, but {}", e.join("; "))); } }
     }
     println!("Done.{}", if o.root.is_empty() { " Graphical sessions use it from the next login." } else { "" });

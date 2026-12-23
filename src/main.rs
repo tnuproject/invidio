@@ -23,7 +23,7 @@ use registry::{Driver, State, SOFTWARE};
 
 tnu::entry!(main);
 
-const VERSION: &str = "0.3.0";
+const VERSION: &str = "0.4.0";
 
 fn b(s: &str) -> String { format!("\x1b[1m{}\x1b[0m", s) }
 fn green(s: &str) -> String { format!("\x1b[32m{}\x1b[0m", s) }

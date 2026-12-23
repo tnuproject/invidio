@@ -53,6 +53,9 @@ echo "brightness=40%" >> $tmp/root/etc/invidio.conf
 status 0 "setup again, without --dgpu" $new --driver software --proc-file $laptop
 conf dgpu=off "  dgpu= is kept"
 conf brightness=40% "  brightness= is kept"
+status 0 "NVIDIA's driver for the second GPU" $new --driver nvidia-open --dgpu on --proc-file $here/proc/optimus-nvidia.txt
+conf driver=software "  driver= is that of the display's"
+says "nvidia-run" "  and it is said how to use it"
 status 0 "a machine without a second GPU" $new --driver software --dgpu off --proc-file $here/proc/qemu-vga.txt
 if grep -q "^dgpu=" $tmp/root/etc/invidio.conf; then bad "  dgpu= is left out"; else ok "  dgpu= is left out"; fi
 grep boot_display=1 $laptop > $tmp/fixed.txt # (there is no sed in the minimal edition)
