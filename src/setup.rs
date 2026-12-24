@@ -130,8 +130,8 @@ pub fn set_power(gpus: &[&Gpu], on: bool, deep: bool) -> Vec<String> {
 /// What the kernel said when an NVIDIA GPU did not start (by its address).
 pub fn failure(g: &Gpu) -> Option<String> {
     let t = fs::read_to_string(&format!("/proc/driver/nvidia/gpus/0000:{}/failure", g.addr)).ok()?;
-    // the first error is the cause, the last names the place
-    let l: Vec<&str> = t.lines().map(|l| l.trim_start_matches("NVRM: ")).filter(|l| !l.is_empty()).collect();
+    // the first error is the cause, the last names the place ("state:" is for bug reports)
+    let l: Vec<&str> = t.lines().map(|l| l.trim_start_matches("NVRM: ")).filter(|l| !l.is_empty() && !l.starts_with("state:")).collect();
     match l.len() { 0 => None, 1 => Some(l[0].to_string()), n => Some(format!("{}; {}", l[0], l[n - 1])) }
 }
 
@@ -192,6 +192,9 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     } else if dgpu == Some(false) && spare.iter().all(|g| g.power == "?") {
         println!("The discrete GPU has no PCI power management and stays on: the dgpu setting is left out.");
         dgpu = None;
+    } else if dgpu.is_none() && matches!(conf_get(&o.root, "dgpu").as_deref(), Some("off" | "deep")) && needs_spare(d, hw) {
+        // (asking for its driver is asking for the GPU)
+        dgpu = Some(true);
     }
     let off = dgpu.unwrap_or(!matches!(conf_get(&o.root, "dgpu").as_deref(), Some("off" | "deep"))) == false;
     if off && !spare.is_empty() && needs_spare(d, hw) { return Err(format!("driver '{}' runs the discrete GPU, which cannot be powered off (use --dgpu on)", d.id)); }
@@ -319,7 +322,9 @@ pub fn active() -> Option<(String, Option<String>, Option<String>)> {
 /// bootd (35-invidio): apply /etc/invidio.conf. Problems go to the service's
 /// log and to dmesg; none of them may stop the system from showing a picture.
 pub fn boot(reg: &[Driver], hw: &Result<Hardware, String>, brightness: impl Fn(&str) -> Result<(), String>) -> i32 {
-    let mut problems: Vec<String> = Vec::new();
+    // `problems` make the service fail; `notes` are settings that do not fit
+    // this machine (any more), and nothing is wrong with the picture
+    let (mut problems, mut notes): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     let none = Hardware::default();
     let hw = match hw { Ok(h) => h, Err(e) => { problems.push(e.clone()); &none } };
     let sel = select(reg, hw, "", render_option().as_deref());
@@ -332,13 +337,13 @@ pub fn boot(reg: &[Driver], hw: &Result<Hardware, String>, brightness: impl Fn(&
         let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
         match conf_get("", "dgpu").as_deref() {
             None => {}
-            Some("off" | "deep") if !spare.is_empty() && needs_spare(d, hw) => problems.push(format!("dgpu=off ignored: driver '{}' runs the discrete GPU", d.id)),
-            Some(v @ ("on" | "off" | "deep")) => problems.extend(set_power(&spare, v == "on", v == "deep")),
-            Some(v) => problems.push(format!("{}: dgpu={}: expected on, off or deep", CONF, v)),
+            Some("off" | "deep") if !spare.is_empty() && needs_spare(d, hw) => notes.push(format!("dgpu=off ignored: driver '{}' runs the discrete GPU", d.id)),
+            Some(v @ ("on" | "off" | "deep")) => notes.extend(set_power(&spare, v == "on", v == "deep")),
+            Some(v) => notes.push(format!("{}: dgpu={}: expected on, off or deep", CONF, v)),
         }
     }
-    if let Some(v) = conf_get("", "brightness") { if let Err(e) = brightness(&v) { problems.push(format!("brightness={}: {}", v, e)); } }
-    for p in &problems {
+    if let Some(v) = conf_get("", "brightness") { if let Err(e) = brightness(&v) { notes.push(format!("brightness={}: {}", v, e)); } }
+    for p in notes.iter().chain(&problems) {
         eprintln!("invidio: {}", p);
         let _ = fs::write("/dev/kmsg", format!("invidio: {}\n", p).as_bytes());
     }
