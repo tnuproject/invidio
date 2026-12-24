@@ -102,7 +102,7 @@ stick is written to: a disk that carries FreeTNU's ISO image.
 | Intel Lunar Lake, Battlemage and later | `xe` | tested with a simulated chip |
 | AMD | `amdgpu`, `radeon` | not tested on a real card |
 | NVIDIA GTX 16, RTX 20 and later | `nvidia-open`: NVIDIA's open kernel modules; `nvidia`: NVIDIA's binary resource manager | load; not yet seen to start a real card |
-| older NVIDIA | — | power down only |
+| any NVIDIA | `nouveau` | tried on a simulated card only; never chosen by itself |
 | QEMU, VirtualBox, VMware | `bochs`, or the firmware framebuffer | drawn by the CPU |
 
 An NVIDIA card that does not start says why: `invidio` prints it, and
@@ -134,12 +134,12 @@ Drivers are data. The files of `data/drivers.d` are built in; files in
 administrator) add drivers, or replace the one with the same id:
 
     id=nouveau
-    title=nouveau (open source, Linux kernel)
+    title=nouveau (the open-source community's driver, from Linux)
     match=10de:*                    VENDOR:*, VENDOR:ID, VENDOR:FIRST-LAST or *; repeatable
     kernel=nouveau                  the kernel driver it needs (none: always usable)
-    priority=50                     the usable driver with the highest one is recommended
-    packages=mesa-dri-gallium ...   repeatable
-    conflicts=nvidia-kernel-closed  packages that setup removes; repeatable
+    priority=5                      the usable driver with the highest one is recommended
+    packages=nouveau-firmware ...   repeatable
+    conflicts=nvidia-driver ...     packages that setup removes; repeatable
     env=NAME=VALUE                  for graphical sessions; repeatable
     unsupported=...                 shown while the kernel does not have the driver;
                                     {branch} is NVIDIA's driver branch for the GPU
@@ -149,21 +149,20 @@ A driver is usable when the kernel names it on the `drivers:` line of
 driver only has to do that: `invidio`, both installers and the boot then offer
 and use it. A file with a mistake is reported and ignored.
 
-## Why not NVIDIA's driver
+## NVIDIA
 
-NVIDIA's driver is a binary Linux kernel module plus a glibc user space.
-FreeTNU has its own kernel (with the Linux system call ABI) and a musl user
-space, so neither part can load. Hardware acceleration needs real kernel
-drivers:
+Three drivers cover NVIDIA's cards:
 
-1. **Intel display engine** — mode setting, page flips and multiple outputs
-   without the firmware framebuffer (the i915 *display* part).
-2. **Intel GT** — command submission (GuC/execlists) and memory management, so
-   Mesa's `iris` and `anv` drivers can run.
-3. **nouveau** for NVIDIA — a port of the open-source driver through a
-   compatibility layer, starting with the display and power management.
+- `nvidia-open`: NVIDIA's open kernel modules, built into a FreeTNU driver image,
+  with NVIDIA's libraries. Turing and later.
+- `nvidia`: the same image with NVIDIA's binary resource manager, which is
+  installed unmodified and linked in memory when the system starts. Turing to Ada.
+- `nouveau`: the community's driver from Linux. It is a choice, not a
+  recommendation: no real card has run it on FreeTNU.
 
-Each is a large project; invidio is where they will land.
+NVIDIA's libraries are made for glibc. FreeTNU's own programs use musl and draw
+with the processor where NVIDIA's card drives the screen; glibc programs (Steam)
+use the card.
 
 ## Building and testing
 
