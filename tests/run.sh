@@ -69,7 +69,7 @@ status 0 "a new kernel driver can be chosen" $new --driver nouveau --dgpu on --p
 conf driver=nouveau "  driver= is written"
 status 0 "check: usable with that kernel" $inv check --root $tmp/root --proc-file $future
 status 1 "check: not usable with today's" $inv check --root $tmp/root --proc-file $laptop
-says "not been ported" "  with the reason"
+says "no nouveau driver image" "  with the reason"
 status 1 "check: not usable on other hardware" $inv check --root $tmp/root --proc-file $here/proc/qemu-vga.txt
 
 cp $tmp/root/etc/invidio.conf $tmp/before
