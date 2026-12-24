@@ -23,7 +23,7 @@ use registry::{Driver, State, SOFTWARE};
 
 tnu::entry!(main);
 
-const VERSION: &str = "0.4.0";
+const VERSION: &str = "0.5.0";
 
 fn b(s: &str) -> String { format!("\x1b[1m{}\x1b[0m", s) }
 fn green(s: &str) -> String { format!("\x1b[32m{}\x1b[0m", s) }
@@ -57,7 +57,8 @@ fn status(reg: &[Driver], hw: &Hardware, simulated: bool) -> i32 {
     for g in &hw.gpus {
         println!("  {}", gpu_line(g));
         println!("      {}", role(g));
-        if g.is_spare() { println!("      power: {}", match g.power.as_str() { "D3hot" => green("off (D3hot)"), "D0" => yellow("on (D0): sudo invidio power off --boot saves energy"), "?" => String::from("cannot be controlled"), p => p.to_string() }); }
+        if g.is_spare() { println!("      power: {}", match g.power.as_str() { "D3hot" => green("off (D3hot)"), "D3cold" => green("off, without supply (D3cold)"), "D0" if g.driver == "none" => yellow("on (D0): sudo invidio power off --boot saves energy"), "D0" => String::from("on (D0)"), "?" => String::from("cannot be controlled"), p => p.to_string() }); }
+        if !simulated { if let Some(w) = setup::failure(g) { println!("      {} {}", yellow("did not start:"), w); } }
         if let Some(n) = linux_note(g) { println!("      {}", dim(&n)); }
     }
     println!("{}", b("Driver"));
@@ -164,17 +165,17 @@ fn brightness(arg: Option<&str>) -> Result<(), String> {
 
 // ---------------------------------------------------------------- discrete GPU power
 
-fn power(hw: &Hardware, arg: Option<&str>, boot: bool) -> i32 {
+fn power(hw: &Hardware, arg: Option<&str>, boot: bool, deep: bool) -> i32 {
     let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
-    let on = match arg { None => None, Some("on") => Some(true), Some("off") => Some(false), _ => { eprintln!("usage: invidio power [on|off] [--boot]"); return 2; } };
+    let on = match arg { None => None, Some("on") => Some(true), Some("off") => Some(false), _ => { eprintln!("usage: invidio power [on|off] [--deep] [--boot]"); return 2; } };
     if spare.is_empty() { println!("No discrete GPU besides the one of the display."); return 0; }
     let Some(on) = on else {
-        for g in &spare { println!("{} {}: {}", g.addr, g.label(), match g.power.as_str() { "D3hot" => "off", "?" => "cannot be controlled", _ => "on" }); }
+        for g in &spare { println!("{} {}: {}", g.addr, g.label(), match g.power.as_str() { "D3hot" => "off", "D3cold" => "off, without supply", "?" => "cannot be controlled", _ => "on" }); }
         return 0;
     };
-    let word = if on { "on" } else { "off" };
-    if sys::geteuid() != 0 { return fail(&format!("run as root (sudo invidio power {})", word)); }
-    let errors = setup::set_power(&spare, on);
+    let word = if on { "on" } else if deep { "deep" } else { "off" };
+    if sys::geteuid() != 0 { return fail(&format!("run as root (sudo invidio power {})", if on { "on" } else { "off" })); }
+    let errors = setup::set_power(&spare, on, deep && !on);
     for e in &errors { fail(e); }
     if !errors.is_empty() { return 1; }
     if boot {
@@ -198,7 +199,8 @@ fn help() {
     println!("  invidio select [--root DIR] the driver graphical sessions get at the next boot, and why");
     println!("  invidio install [--dry-run] install the packages of the driver");
     println!("  invidio brightness [N%|+N%|-N%]   panel backlight");
-    println!("  invidio power [on|off] [--boot]   power the discrete GPU (NVIDIA Optimus) up or down");
+    println!("  invidio power [on|off] [--deep] [--boot]   power the discrete GPU (NVIDIA Optimus) up or down");
+    println!("                              (--deep: take its supply away too, where the laptop can)");
     println!("  invidio report              details for a bug report");
     println!("  invidio report --file [PATH]  everything about graphics on this machine in one file:");
     println!("                              PATH, or /var/log/invidio-report-DATE.txt and, started");
@@ -223,7 +225,7 @@ fn main() -> i32 {
     let a: Vec<String> = tnu::env::args().into_iter().skip(1).collect();
     let mut pos: Vec<&str> = Vec::new();
     let (mut driver, mut dgpu, mut root, mut file) = (None, None, None, None);
-    let (mut tsv, mut boot_too, mut dry, mut yes, mut packages, mut to_file) = (false, false, false, false, true, false);
+    let (mut tsv, mut boot_too, mut deep, mut dry, mut yes, mut packages, mut to_file) = (false, false, false, false, false, true, false);
     let mut used: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < a.len() {
@@ -236,7 +238,7 @@ fn main() -> i32 {
             "--dgpu" => dgpu = Some(match val { "on" => true, "off" => false, _ => return usage("--dgpu is on or off") }),
             "--root" => root = Some(match root_dir(val) { Ok(r) => r, Err(e) => return usage(e) }),
             "--proc-file" => file = Some(val),
-            "--tsv" => tsv = true, "--file" => to_file = true, "--boot" => boot_too = true, "--dry-run" => dry = true, "-y" | "--yes" => yes = true, "--no-packages" => packages = false,
+            "--tsv" => tsv = true, "--file" => to_file = true, "--boot" => boot_too = true, "--deep" => deep = true, "--dry-run" => dry = true, "-y" | "--yes" => yes = true, "--no-packages" => packages = false,
             "--help" | "-h" => { help(); return 0; }
             "--version" => { println!("invidio {}", VERSION); return 0; }
             // `invidio brightness -5%` is a value
@@ -255,7 +257,7 @@ fn main() -> i32 {
         "report" => &["--proc-file", "--file"],
         "install" => &["--proc-file", "--dry-run", "-y", "--yes"],
         "setup" => &["--proc-file", "--driver", "--dgpu", "--root", "--no-packages", "--dry-run", "-y", "--yes"],
-        "power" => &["--boot"],
+        "power" => &["--boot", "--deep"],
         _ => &[],
     };
     if let Some(o) = used.iter().find(|o| !allowed.contains(o)) { return usage(&format!("{} does not go with '{}'", o, cmd)); }
@@ -290,7 +292,7 @@ fn main() -> i32 {
             None => fail("the driver registry has no software renderer"),
         },
         "install" => install(&reg, &hw, dry),
-        "power" => power(&hw, pos.get(1).copied(), boot_too),
+        "power" => power(&hw, pos.get(1).copied(), boot_too, deep),
         "setup" => {
             let Some(driver) = driver else { return usage(&format!("setup needs --driver ID, for example --driver {}", SOFTWARE)) };
             match setup::setup(&reg, &hw, &setup::Options { driver, dgpu, root, packages, yes, dry }) { Ok(()) => 0, Err(e) => fail(&e) }

@@ -35,7 +35,7 @@ Panel backlight
 | `invidio select` | the driver graphical sessions get at the next boot, and why (`driver=`, `reason=`, `problem=`) |
 | `sudo invidio install` | install the packages of the configured (or recommended) driver |
 | `invidio brightness [N%\|+N%\|-N%]` | panel backlight |
-| `sudo invidio power off [--boot]` | power the discrete GPU down (NVIDIA Optimus); `--boot` keeps it off at every boot |
+| `sudo invidio power off [--deep] [--boot]` | power the discrete GPU down (NVIDIA Optimus); `--deep` takes its supply away too, `--boot` does it at every boot |
 | `invidio report` | everything the kernel found, for a bug report |
 | `sudo invidio report --file [PATH]` | the whole picture in one text file, see below |
 
@@ -96,19 +96,18 @@ stick is written to: a disk that carries FreeTNU's ISO image.
 
 ## What works today
 
-| Hardware | Display | 3D | Extras |
-|---|---|---|---|
-| Intel Gen9 – Xe (Skylake … Raptor Lake, Arc A) | firmware framebuffer, native resolution (simpledrm) | Mesa llvmpipe / lavapipe on the CPU | backlight: PCH PWM (LCD) or eDP AUX DPCD (OLED) |
-| Intel Meteor Lake and later | firmware framebuffer | CPU | backlight only where the PCH PWM is in use |
-| Intel before Gen9 | firmware framebuffer | CPU | — |
-| NVIDIA or AMD, not driving the display (Optimus) | — | — | power down to D3hot |
-| NVIDIA or AMD driving the display | firmware framebuffer | CPU | — |
-| QEMU, VirtualBox, VMware | firmware framebuffer | CPU | — |
+| Hardware | Driver of the kernel | State |
+|---|---|---|
+| Intel, up to Raptor Lake | `i915` | runs on one laptop |
+| Intel Lunar Lake, Battlemage and later | `xe` | tested with a simulated chip |
+| AMD | `amdgpu`, `radeon` | not tested on a real card |
+| NVIDIA GTX 16, RTX 20 and later | `nvidia-open`: NVIDIA's open kernel modules; `nvidia`: NVIDIA's binary resource manager | load; not yet seen to start a real card |
+| older NVIDIA | — | power down only |
+| QEMU, VirtualBox, VMware | `bochs`, or the firmware framebuffer | drawn by the CPU |
 
-So `software` is the only driver that can be set up today. The others are listed
-with the reason: `i915`, `xe`, `amdgpu` and `nouveau` are parts of the Linux
-kernel that have not been ported; `nvidia` is a binary module for the Linux
-kernel, and `nvidia-open` is built for it too.
+An NVIDIA card that does not start says why: `invidio` prints it, and
+`invidio setup` starts the card once to see. A discrete GPU without a driver can
+be powered down (`invidio power off`, with `--deep` its supply too).
 
 The kernel side is `kernel/src/drivers/gpu.rs` in FreeTNU: it identifies the
 GPUs, publishes `/proc/driver/gpu`, `/sys/class/backlight/intel_backlight`
@@ -140,6 +139,7 @@ administrator) add drivers, or replace the one with the same id:
     kernel=nouveau                  the kernel driver it needs (none: always usable)
     priority=50                     the usable driver with the highest one is recommended
     packages=mesa-dri-gallium ...   repeatable
+    conflicts=nvidia-kernel-closed  packages that setup removes; repeatable
     env=NAME=VALUE                  for graphical sessions; repeatable
     unsupported=...                 shown while the kernel does not have the driver;
                                     {branch} is NVIDIA's driver branch for the GPU

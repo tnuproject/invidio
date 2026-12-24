@@ -32,6 +32,8 @@ pub struct Driver {
     pub kernel: String,
     priority: i32,
     pub packages: Vec<String>,
+    /// packages that would make the kernel use another driver
+    pub conflicts: Vec<String>,
     /// KEY=VALUE for graphical sessions
     pub env: Vec<String>,
     unsupported: String,
@@ -70,9 +72,9 @@ fn parse(text: &str) -> Result<Driver, String> {
             "match" => d.matches.push(parse_match(v).ok_or_else(|| bad("invalid match (VENDOR:FIRST-LAST, VENDOR:* or *)"))?),
             "kernel" => { if !word(v, "-_") { return Err(bad("invalid kernel driver name")); } d.kernel = v.to_string(); }
             "priority" => d.priority = v.parse().map_err(|_| bad("invalid priority"))?,
-            "packages" => for p in v.split_whitespace() {
+            k @ ("packages" | "conflicts") => for p in v.split_whitespace() {
                 if !word(p, "-_.+") { return Err(bad("invalid package name")); }
-                d.packages.push(p.to_string());
+                if k == "packages" { d.packages.push(p.to_string()); } else { d.conflicts.push(p.to_string()); }
             },
             // it ends up in a shell script: no character the shell could interpret
             "env" => {

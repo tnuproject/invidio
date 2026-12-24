@@ -46,7 +46,7 @@ pub fn conf_set(root: &str, set: &[(&str, Option<&str>)]) -> Result<(), String> 
     let path = format!("{}{}", root, CONF);
     let old = match fs::read_to_string(&path) {
         Ok(t) => t,
-        Err(-2) => String::from("# invidio: driver=ID, dgpu=on|off, brightness=N% (applied at boot)\n"),
+        Err(-2) => String::from("# invidio: driver=ID, dgpu=on|off|deep, brightness=N% (applied at boot)\n"),
         Err(e) => return Err(format!("{}: {}", path, sys::strerror(e))),
     };
     let mut out: Vec<String> = old.lines().filter(|l| !l.trim().split_once('=').map_or(false, |(k, _)| set.iter().any(|(s, _)| *s == k.trim()))).map(String::from).collect();
@@ -113,9 +113,11 @@ pub fn install_packages(root: &str, pkgs: &[String]) -> Result<(), String> {
 // ---------------------------------------------------------------- power of the discrete GPU
 
 /// Switch the spare GPUs on or off; the errors, one per GPU.
-pub fn set_power(gpus: &[&Gpu], on: bool) -> Vec<String> {
+/// `deep`: their supply too, where the firmware has a switch for it.
+pub fn set_power(gpus: &[&Gpu], on: bool, deep: bool) -> Vec<String> {
     let mut errors = Vec::new();
     for g in gpus {
+        let _ = fs::write(&format!("/sys/bus/pci/devices/0000:{}/d3cold_allowed", g.addr), if deep { b"1" } else { b"0" });
         if !on && g.driver != "none" { errors.push(format!("{} {}: in use by the {} driver", g.addr, g.label(), g.driver)); continue; }
         match fs::write(&format!("/sys/bus/pci/devices/0000:{}/power/control", g.addr), if on { b"on" } else { b"auto" }) {
             Ok(()) => println!("{} {}: {}", g.addr, g.label(), if on { "powered on" } else { "powered off" }),
@@ -123,6 +125,46 @@ pub fn set_power(gpus: &[&Gpu], on: bool) -> Vec<String> {
         }
     }
     errors
+}
+
+/// What the kernel said when an NVIDIA GPU did not start (by its address).
+pub fn failure(g: &Gpu) -> Option<String> {
+    let t = fs::read_to_string(&format!("/proc/driver/nvidia/gpus/0000:{}/failure", g.addr)).ok()?;
+    // the first error is the cause, the last names the place
+    let l: Vec<&str> = t.lines().map(|l| l.trim_start_matches("NVRM: ")).filter(|l| !l.is_empty()).collect();
+    match l.len() { 0 => None, 1 => Some(l[0].to_string()), n => Some(format!("{}; {}", l[0], l[n - 1])) }
+}
+
+/// Load the kernel's NVIDIA driver and start the GPU: what is wrong shows
+/// now, not in the first program that wants to draw.
+fn start_nvidia(d: &Driver, hw: &Hardware) -> Result<(), String> {
+    let before = fs::read_to_string("/proc/modules").unwrap_or_default();
+    let was = |n: &str| before.lines().any(|l| l.split(' ').next() == Some(n));
+    if was("nvidia") {
+        let closed = d.packages.iter().any(|p| p == "nvidia-kernel-closed");
+        if closed != was("nvidia-object") { println!("The kernel runs the other NVIDIA driver: this one is used after a restart."); return Ok(()); }
+    } else if let Err(e) = fs::write("/proc/sys/kernel/kmod_load", b"@gfx") {
+        return Err(format!("the kernel did not load the driver: {} (why: dmesg | grep -E 'kmod|nvidia|gpu')", sys::strerror(e)));
+    }
+    let list = fs::read_dir("/proc/driver/nvidia/gpus").unwrap_or_default();
+    if list.is_empty() { return Err(String::from("the kernel's driver found no GPU it can run (why: dmesg | grep -E 'kmod|nvidia|gpu')")); }
+    for e in &list {
+        let info = fs::read_to_string(&format!("/proc/driver/nvidia/gpus/{}/information", e.name)).unwrap_or_default();
+        let minor = info.lines().find_map(|l| l.strip_prefix("Device Minor:").map(|v| v.trim().to_string())).unwrap_or(String::from("0"));
+        println!("Starting the GPU {} ...", e.name);
+        tnu::io::flush();
+        let fd = sys::open(&format!("/dev/nvidia{}", minor), sys::O_RDWR, 0);
+        // (opening it starts it; a file is handed out even if that failed)
+        let why = hw.gpus.iter().find(|g| e.name.ends_with(&g.addr)).and_then(failure);
+        if fd >= 0 { sys::close(fd as i32); }
+        if let Some(w) = why {
+            let other = if d.id == "nvidia" { "nvidia-open" } else { "nvidia" };
+            return Err(format!("the GPU {} did not start: {}\n  The other driver may do better: sudo invidio setup --driver {}\n  For a bug report: restart, choose Edit in the boot menu, add nvdebug, then sudo invidio report --file", e.name, w, other));
+        }
+        if fd < 0 { return Err(format!("/dev/nvidia{}: {}", minor, sys::strerror(fd))); }
+        println!("The GPU {} runs.", e.name);
+    }
+    Ok(())
 }
 
 /// Whether `dgpu=off` would take the GPU away from the driver that runs it.
@@ -151,7 +193,7 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
         println!("The discrete GPU has no PCI power management and stays on: the dgpu setting is left out.");
         dgpu = None;
     }
-    let off = dgpu.unwrap_or(conf_get(&o.root, "dgpu").as_deref() != Some("off")) == false;
+    let off = dgpu.unwrap_or(!matches!(conf_get(&o.root, "dgpu").as_deref(), Some("off" | "deep"))) == false;
     if off && !spare.is_empty() && needs_spare(d, hw) { return Err(format!("driver '{}' runs the discrete GPU, which cannot be powered off (use --dgpu on)", d.id)); }
     if !o.root.is_empty() && !fs::is_dir(&o.root) { return Err(format!("{}: not a directory", o.root)); }
     let etc = format!("{}/etc", o.root);
@@ -179,6 +221,12 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
         if !matches!(tnu::io::read_line_stdin().as_deref().map(str::trim), Some("y" | "Y" | "yes")) { return Err(String::from("cancelled, nothing was changed")); }
     }
     install_packages(&o.root, &need)?;
+    let wrong: Vec<&str> = d.conflicts.iter().filter(|p| fs::exists(&format!("{}/var/tpkg/installed/{}/manifest", o.root, p))).map(|s| s.as_str()).collect();
+    if o.packages && !wrong.is_empty() {
+        let mut argv = vec!["remove", "-y"];
+        argv.extend(&wrong);
+        if tpkg(&o.root, &argv) != 0 { return Err(format!("tpkg could not remove {}", wrong.join(" "))); }
+    }
     fs::mkdir_p(&etc, 0o755).map_err(|e| format!("{}: {}", etc, sys::strerror(e)))?;
     let mut set = Vec::new();
     if !side { set.push(("driver", if auto.is_some() { None } else { Some(d.id.as_str()) })); }
@@ -186,8 +234,9 @@ pub fn setup(reg: &[Driver], hw: &Hardware, o: &Options) -> Result<(), String> {
     conf_set(&o.root, &set)?;
     if o.root.is_empty() {
         let why = auto.as_ref().map_or(format!("driver={} in {}", d.id, CONF), |s| s.why.clone());
-        if side { let _ = fs::write("/proc/sys/kernel/kmod_load", b"@gfx"); } else { activate(d, &why, None)?; }
-        if let Some(on) = dgpu { let e = set_power(&spare, on); if !e.is_empty() { return Err(format!("the settings are saved, but {}", e.join("; "))); } }
+        if !side { activate(d, &why, None)?; }
+        if auto.is_none() && d.kernel == "nvidia" { start_nvidia(d, hw)?; }
+        if let Some(on) = dgpu { let e = set_power(&spare, on, false); if !e.is_empty() { return Err(format!("the settings are saved, but {}", e.join("; "))); } }
     }
     println!("Done.{}", if o.root.is_empty() { " Graphical sessions use it from the next login." } else { "" });
     Ok(())
@@ -283,9 +332,9 @@ pub fn boot(reg: &[Driver], hw: &Result<Hardware, String>, brightness: impl Fn(&
         let spare: Vec<&Gpu> = hw.gpus.iter().filter(|g| g.is_spare()).collect();
         match conf_get("", "dgpu").as_deref() {
             None => {}
-            Some("off") if !spare.is_empty() && needs_spare(d, hw) => problems.push(format!("dgpu=off ignored: driver '{}' runs the discrete GPU", d.id)),
-            Some(v @ ("on" | "off")) => problems.extend(set_power(&spare, v == "on")),
-            Some(v) => problems.push(format!("{}: dgpu={}: expected on or off", CONF, v)),
+            Some("off" | "deep") if !spare.is_empty() && needs_spare(d, hw) => problems.push(format!("dgpu=off ignored: driver '{}' runs the discrete GPU", d.id)),
+            Some(v @ ("on" | "off" | "deep")) => problems.extend(set_power(&spare, v == "on", v == "deep")),
+            Some(v) => problems.push(format!("{}: dgpu={}: expected on, off or deep", CONF, v)),
         }
     }
     if let Some(v) = conf_get("", "brightness") { if let Err(e) = brightness(&v) { problems.push(format!("brightness={}: {}", v, e)); } }
